@@ -49,6 +49,9 @@ const CHANGED_CHANNEL = "billion-context-changed";
 const POLL_INTERVAL_MS = 3000;
 const OVERVIEW_POLL_INTERVAL_MS = 30_000;
 const PLUGIN_NAME = "Billion Context";
+/** billion-context's guide to routing each agent provider through bili. */
+const PROVIDER_SETUP_URL =
+  "https://github.com/ranxianglei/billion-context#quickstart";
 
 type ServerState = View["server"]["state"];
 type LogLevel = View["settings"]["logLevel"];
@@ -57,7 +60,7 @@ type FieldErrors = { host?: string; port?: string; logLevel?: string };
 export default definePluginApp((app) => {
   app.slots.settingsSection({
     id: "billion-context-server",
-    title: "bili server",
+    title: `${PLUGIN_NAME} server`,
     description:
       "Run a local billion-context proxy and see whether it is healthy.",
     component: BiliSettings,
@@ -170,6 +173,18 @@ function BiliSettings() {
 
   return (
     <div className="space-y-6">
+      <p className="text-sm text-muted-foreground">
+        This runs only the bili proxy server. Your agents do not use it until
+        you set up each provider as described in the{" "}
+        <UrlLink
+          href={PROVIDER_SETUP_URL}
+          target="_blank"
+          className="font-medium text-foreground underline underline-offset-2"
+        >
+          billion-context quickstart
+        </UrlLink>
+        .
+      </p>
       <SettingsList title="Status">
         <SettingsListItem
           leading={<StatusLight tone={status.tone} />}

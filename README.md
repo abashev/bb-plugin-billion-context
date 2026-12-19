@@ -26,6 +26,11 @@ Then open **Settings → Installed plugins → Billion Context**.
 
 ## Using it
 
+The **Billion Context server** section runs only the bili proxy. Agents go
+through it once each provider is set up as described in the billion-context
+[quickstart](https://github.com/ranxianglei/billion-context#quickstart); the
+section links there too.
+
 | Status             | Meaning                                                    | Start | Stop |
 | ------------------ | ---------------------------------------------------------- | ----- | ---- |
 | Stopped            | Nothing listens on the address.                            | on    | off  |
