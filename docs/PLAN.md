@@ -95,6 +95,8 @@ Review follow-up (same day):
 - The host must be an address of this machine.
 - Starting clears rejected address drafts in the page.
 - Mutation runs confirm the tests catch each of these.
+- The Logs section shows only after the plugin launches bili; it is hidden
+  for an external instance instead of explaining that output is unavailable.
 
 ## Out of scope
 

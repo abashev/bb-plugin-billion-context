@@ -37,7 +37,7 @@ During initial detection, startup and shutdown, show progress text and disable b
 - **Info** disables verbose logging for the child process (`ACP_DEBUG=0`) and hides any remaining debug lines in the pane. **Debug** enables verbose logging with `--debug` and includes debug lines. Both levels show warnings, errors and process events. The setting affects only launches managed by this plugin.
 - **Stop** terminates only the child started by this plugin. A replacement process at the same address remains external. Closing the settings page leaves the child running. Unloading the plugin stops its own child and releases listeners.
 - A read-only, scrollable **Logs** pane shows recent server output, launch failures and exit messages as they occur. Keep a bounded tail of the latest 500 lines, available after Stop until the next Start or plugin unload. Render output as plain text.
-- For an external instance, explain that its output is unavailable. Do not mix in logs from other bili processes or previous runs.
+- Show the **Logs** pane only once this plugin has launched bili; hide it for an external instance and before the first Start. Do not mix in logs from other bili processes or previous runs.
 
 ## Tech stack and project structure
 

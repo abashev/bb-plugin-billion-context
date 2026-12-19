@@ -250,13 +250,12 @@ function BiliSettings() {
         />
       </SettingsList>
 
-      <SettingsList title="Logs">
-        <LogPane
-          available={server.logsAvailable}
-          lines={server.logs}
-          pluginOwned={server.runLogLevel !== null}
-        />
-      </SettingsList>
+      {/* Only output of a bili this plugin started; an external one has none. */}
+      {server.logsAvailable && server.logs.length > 0 && (
+        <SettingsList title="Logs">
+          <LogPane lines={server.logs} />
+        </SettingsList>
+      )}
     </div>
   );
 }
@@ -311,15 +310,7 @@ function TextField({
   );
 }
 
-function LogPane({
-  available,
-  lines,
-  pluginOwned,
-}: {
-  available: boolean;
-  lines: View["server"]["logs"];
-  pluginOwned: boolean;
-}) {
+function LogPane({ lines }: { lines: View["server"]["logs"] }) {
   const paneRef = useRef<HTMLPreElement>(null);
   const followRef = useRef(true);
 
@@ -329,23 +320,6 @@ function LogPane({
     if (pane !== null && followRef.current) pane.scrollTop = pane.scrollHeight;
   }, [lines]);
 
-  if (!available) {
-    return (
-      <SettingsListMessage>
-        This bili was started outside the plugin, so its output is not available
-        here.
-      </SettingsListMessage>
-    );
-  }
-  if (lines.length === 0) {
-    return (
-      <SettingsListMessage>
-        {pluginOwned
-          ? "Waiting for output…"
-          : "Start bili to see its output here."}
-      </SettingsListMessage>
-    );
-  }
   return (
     <pre
       ref={paneRef}

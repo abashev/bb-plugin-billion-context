@@ -37,6 +37,10 @@ Then open **Settings → Installed plugins → Billion Context**.
 Green means `GET /__bili/health` returned `ok: true` with an `instanceId`. An
 open port alone never turns the light green.
 
+The **Logs** section appears once the plugin launches bili and stays after
+Stop until the next Start. It is hidden for an external bili, whose output the
+plugin cannot see.
+
 Settings:
 
 - **Host** (default `127.0.0.1`) — local address bili binds to, without a
