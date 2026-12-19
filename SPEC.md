@@ -4,7 +4,7 @@ Status — proposed for review
 
 ## Objective
 
-Give a local bb user one place to start and stop an installed `bili` proxy, check whether it is responding, and read its logs. All controls live in **Settings → Installed plugins → Billion Context**. Opening the page or loading the plugin never starts a server.
+Give a local bb user one place to start and stop an installed `bili` proxy, check whether it is responding, and read its logs. All controls live in **Settings → Installed plugins → Billion Context**. Opening the page never starts a server; loading the plugin starts one only with automatic start on ([SPEC-autostart.md](SPEC-autostart.md)).
 
 ## Settings and controls
 
@@ -93,7 +93,7 @@ Use the Node.js test runner for automated tests in `tests/`. Cover every state i
 1. A fresh install shows the defaults. Valid edits survive reload. A blank host, a fractional port, 0 and 65536 prevent launch.
 2. Repeated Start clicks create one server on the configured address. The light turns green only after health succeeds. Stop releases the port and returns the panel to red.
 3. An independently started bili shows green with both buttons disabled. Opening, closing and unloading the plugin leave that process alive. An unrelated listener never appears green.
-4. A missing executable, bind failure or unexpected exit produces a readable log entry and accurate controls. No automatic retry occurs.
+4. A missing executable, bind failure or unexpected exit produces a readable log entry and accurate controls. With automatic start off, no automatic retry occurs; with it on, see [SPEC-autostart.md](SPEC-autostart.md).
 5. New log lines appear without reopening the panel. The newest 500 lines remain visible after 501 lines arrive. Stopping preserves the tail.
 6. Logging level defaults to Info and survives reload. Switching to Debug during a run leaves the PID unchanged. After Stop and Start, debug output appears. Switching back to Info and restarting hides debug lines while retaining warnings and errors. Neither selection changes an external instance.
 
@@ -105,7 +105,7 @@ Use the Node.js test runner for automated tests in `tests/`. Cover every state i
 
 ## Deferred
 
-- Automatic startup, restart policies and login services would change the manual lifecycle.
+- Login services would run bili without bb. Automatic start inside the plugin is implemented by [SPEC-autostart.md](SPEC-autostart.md).
 - Claude environment injection, `bili codex` extras (codex arguments, `CODEX_HOME` overlay), hooks and MCP setup belong to a separate integration. Codex environment injection is implemented by [SPEC-codex-env.md](SPEC-codex-env.md).
 - Installing or updating bili, managing multiple instances and browsing historical logs go beyond control of one local server.
 

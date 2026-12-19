@@ -7,20 +7,33 @@ import {
   parseStoredSettings,
 } from "../bili/settings.ts";
 
-test("defaults to 127.0.0.1:18787 with Info logging", () => {
+test("defaults to 127.0.0.1:18787 with Info logging and automatic start", () => {
   assert.deepEqual(DEFAULT_SETTINGS, {
     host: "127.0.0.1",
     port: 18787,
     logLevel: "info",
+    autoStart: true,
   });
   assert.deepEqual(parseStoredSettings(undefined), DEFAULT_SETTINGS);
 });
 
 test("keeps valid stored fields and replaces broken ones", () => {
   assert.deepEqual(
-    parseStoredSettings({ host: "localhost", port: 0, logLevel: "debug" }),
-    { host: "localhost", port: 18787, logLevel: "debug" },
+    parseStoredSettings({
+      host: "localhost",
+      port: 0,
+      logLevel: "debug",
+      autoStart: false,
+    }),
+    { host: "localhost", port: 18787, logLevel: "debug", autoStart: false },
   );
+  // Settings saved before automatic start existed turn it on.
+  assert.equal(
+    parseStoredSettings({ host: "localhost", port: 1, logLevel: "info" })
+      .autoStart,
+    true,
+  );
+  assert.equal(parseStoredSettings({ autoStart: "yes" }).autoStart, true);
   assert.deepEqual(parseStoredSettings("garbage"), DEFAULT_SETTINGS);
 });
 
@@ -95,5 +108,12 @@ test("changes the logging level on its own", () => {
   assert.deepEqual(result, {
     ok: true,
     settings: { ...DEFAULT_SETTINGS, logLevel: "debug" },
+  });
+});
+
+test("saves the automatic start switch", () => {
+  assert.deepEqual(applySettingsEdit(DEFAULT_SETTINGS, { autoStart: false }), {
+    ok: true,
+    settings: { ...DEFAULT_SETTINGS, autoStart: false },
   });
 });

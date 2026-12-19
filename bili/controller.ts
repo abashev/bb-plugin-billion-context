@@ -4,7 +4,8 @@
 // Ownership is explicit: an instance is plugin-owned only while the child the
 // controller spawned is alive and reports the instanceId it reported at
 // startup. Everything else that answers the health check is external and is
-// never stopped. The controller does not poll on its own; callers refresh it.
+// never stopped. The controller does not poll on its own; callers refresh it
+// (BiliWatch does that for automatic start).
 import { spawn, type ChildProcess } from "node:child_process";
 import type { Readable } from "node:stream";
 import { LineSplitter, LogBuffer, isDebugLine } from "./logBuffer.ts";
@@ -40,6 +41,16 @@ export type ServerSnapshot = {
 
 export type Address = Pick<Settings, "host" | "port">;
 
+export type StartOptions = {
+  /**
+   * Why bili starts without a click. An automatic start logs this reason and
+   * keeps the earlier log, so the output of a crash stays above the restart.
+   */
+  reason?: string;
+  /** Adds no plugin lines to the log; used while retries keep failing. */
+  quiet?: boolean;
+};
+
 export type ControllerOptions = {
   /** Executable to run; production uses `bili`. */
   command: string;
@@ -51,6 +62,8 @@ export type ControllerOptions = {
   startupTimeoutMs?: number;
   stopTimeoutMs?: number;
   pollIntervalMs?: number;
+  /** Whether something starts bili again after it exits on its own. */
+  restartsAutomatically?: () => boolean;
   /** Called after any change visible in the snapshot. */
   onChange?: () => void;
 };
@@ -59,6 +72,7 @@ type OwnedChild = {
   process: ChildProcess;
   address: Address;
   logLevel: LogLevel;
+  quiet: boolean;
   instanceId: string | null;
   closed: boolean;
   exited: Promise<void>;
@@ -81,6 +95,7 @@ export class BiliController {
   readonly #startupTimeoutMs: number;
   readonly #stopTimeoutMs: number;
   readonly #pollIntervalMs: number;
+  readonly #restartsAutomatically: () => boolean;
   readonly #onChange: () => void;
 
   #state: ServerState = { status: "checking" };
@@ -108,6 +123,8 @@ export class BiliController {
     this.#startupTimeoutMs = options.startupTimeoutMs ?? 20000;
     this.#stopTimeoutMs = options.stopTimeoutMs ?? 5000;
     this.#pollIntervalMs = options.pollIntervalMs ?? 250;
+    this.#restartsAutomatically =
+      options.restartsAutomatically ?? (() => false);
     this.#onChange = options.onChange ?? (() => {});
   }
 
@@ -162,7 +179,10 @@ export class BiliController {
   }
 
   /** Starts bili at the saved address unless something already answers. */
-  async start(settings: Settings): Promise<ServerSnapshot> {
+  async start(
+    settings: Settings,
+    options: StartOptions = {},
+  ): Promise<ServerSnapshot> {
     if (this.#disposed || this.#operation !== null || this.#child !== null) {
       return this.snapshot();
     }
@@ -175,7 +195,7 @@ export class BiliController {
     this.#changed();
 
     try {
-      await this.#launch(address, settings.logLevel);
+      await this.#launch(address, settings.logLevel, options);
     } finally {
       this.#operation = null;
       this.#changed();
@@ -216,7 +236,11 @@ export class BiliController {
     this.#logs.clear();
   }
 
-  async #launch(address: Address, logLevel: LogLevel): Promise<void> {
+  async #launch(
+    address: Address,
+    logLevel: LogLevel,
+    options: StartOptions,
+  ): Promise<void> {
     const before = await this.#probe(address);
     if (this.#disposed) return;
     if (before.kind !== "free") {
@@ -224,7 +248,7 @@ export class BiliController {
       return;
     }
 
-    const child = this.#spawn(address, logLevel);
+    const child = this.#spawn(address, logLevel, options);
     if (child === null) return;
     const outcome = await this.#waitUntilHealthy(child);
     if (outcome === "timeout") {
@@ -308,8 +332,16 @@ export class BiliController {
     }
   }
 
-  #spawn(address: Address, logLevel: LogLevel): OwnedChild | null {
-    this.#logs.clear();
+  #spawn(
+    address: Address,
+    logLevel: LogLevel,
+    { reason, quiet = false }: StartOptions,
+  ): OwnedChild | null {
+    if (reason === undefined) this.#logs.clear();
+    const event = (text: string) => {
+      if (!quiet) this.#event(text);
+    };
+    if (reason !== undefined) event(`Starting automatically: ${reason}`);
     const biliArgs = [
       "start",
       "--host",
@@ -320,7 +352,7 @@ export class BiliController {
     if (logLevel === "debug") biliArgs.push("--debug");
     const env = { ...this.#env };
     if (logLevel === "info") env.ACP_DEBUG = "0";
-    this.#event(`Starting: ${[this.#command, ...biliArgs].join(" ")}`);
+    event(`Starting: ${[this.#command, ...biliArgs].join(" ")}`);
 
     let proc: ChildProcess;
     try {
@@ -329,9 +361,9 @@ export class BiliController {
         stdio: ["ignore", "pipe", "pipe"],
       });
     } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-      this.#event(`Could not run ${this.#command}: ${reason}`);
-      this.#failure = `Could not run ${this.#command}: ${reason}`;
+      const message = error instanceof Error ? error.message : String(error);
+      event(`Could not run ${this.#command}: ${message}`);
+      this.#failure = `Could not run ${this.#command}: ${message}`;
       this.#state = { status: "startFailed" };
       return null;
     }
@@ -344,6 +376,7 @@ export class BiliController {
       process: proc,
       address,
       logLevel,
+      quiet,
       instanceId: null,
       closed: false,
       exited,
@@ -364,7 +397,7 @@ export class BiliController {
     pipe(proc.stdout);
     pipe(proc.stderr);
 
-    proc.once("spawn", () => this.#event(`Process started (pid ${proc.pid}).`));
+    proc.once("spawn", () => event(`Process started (pid ${proc.pid}).`));
     proc.on("error", (error: NodeJS.ErrnoException) => {
       if (proc.pid === undefined) this.#onExit(child, null, null, error);
       else this.#event(`Process error: ${error.message}`);
@@ -426,7 +459,7 @@ export class BiliController {
           : `exited with code ${code}`;
     void closesWithin(child.process, OUTPUT_GRACE_MS).then(() => {
       if (this.#logSource === child) {
-        this.#event(`Process ${how}.`);
+        if (!child.quiet) this.#event(`Process ${how}.`);
         this.#logSource = null;
       }
       child.markExited();
@@ -440,7 +473,9 @@ export class BiliController {
           : `bili ${how} during startup. See the logs below.`;
       this.#state = { status: "startFailed" };
     } else if (this.#operation === null) {
-      this.#notice = `bili ${how} unexpectedly and was not restarted. See the logs below.`;
+      this.#notice = this.#restartsAutomatically()
+        ? `bili ${how} unexpectedly; the plugin will start it again. See the logs below.`
+        : `bili ${how} unexpectedly and was not restarted. See the logs below.`;
       this.#setState({ status: "checking" });
       void this.refresh(child.address);
     }

@@ -3,29 +3,44 @@ import { test } from "node:test";
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { probeAddress } from "../bili/probe.ts";
 import { CHANGED_CHANNEL, createPlugin } from "../server.ts";
-import type { View } from "../server.ts";
+import type { PluginOptions, View } from "../server.ts";
 import {
   FAKE_BILI,
   HOST,
   close,
   fakeBiliOptions,
   freePort,
+  healthPid,
   listenExternalBili,
   listenOverviewBili,
+  listenUnrelatedHttp,
   waitFor,
 } from "./helpers.ts";
+
+const WATCH_INTERVAL_MS = 50;
 
 type SaveResult =
   | { ok: true; view: View }
   | { ok: false; errors: Record<string, string>; view: View };
 
-async function loadPlugin(env: Record<string, string> = {}) {
+/**
+ * Loads the plugin with `stored` as its saved settings. Automatic start is
+ * off unless a test turns it on, so nothing ever starts on port 18787.
+ */
+async function loadPlugin(
+  env: Record<string, string> = {},
+  stored: Record<string, unknown> = { autoStart: false },
+  overrides: Partial<PluginOptions> = {},
+) {
   const factory = createPlugin({
     ...fakeBiliOptions(env),
     command: process.execPath,
     commandArgs: [FAKE_BILI],
+    watchIntervalMs: WATCH_INTERVAL_MS,
+    ...overrides,
   });
   const host = createFakePluginHost({ pluginId: "billion-context" });
+  await host.bb.storage.kv.set("settings", stored);
   await factory(host.bb);
   const { harness } = host;
   const call = async <T = View>(method: string, input: unknown = null) =>
@@ -38,7 +53,7 @@ const pidsOf = (view: View) =>
     .map((entry) => /Process started \(pid (\d+)\)/.exec(entry.text)?.[1])
     .filter((pid) => pid !== undefined);
 
-test("loading the plugin and opening the page never start bili", async () => {
+test("with automatic start off, loading and opening the page never start bili", async () => {
   const { harness, call } = await loadPlugin();
   try {
     const initial = await call("getState");
@@ -46,6 +61,7 @@ test("loading the plugin and opening the page never start bili", async () => {
       host: "127.0.0.1",
       port: 18787,
       logLevel: "info",
+      autoStart: false,
     });
     assert.equal(initial.server.state.status, "checking");
     assert.deepEqual(initial.server.logs, []);
@@ -110,6 +126,7 @@ test("settings survive a reload", async () => {
       host: "localhost",
       port,
       logLevel: "debug",
+      autoStart: false,
     });
     await next.harness.lifecycle.dispose();
   } finally {
@@ -129,7 +146,7 @@ test("saves sent together all apply, and a new address is checked without starti
       results.map((result) => result.ok),
       [true, true],
     );
-    const expected = { host: HOST, port, logLevel: "debug" };
+    const expected = { host: HOST, port, logLevel: "debug", autoStart: false };
     assert.deepEqual((await call("getState")).settings, expected);
 
     const checked = await waitFor(
@@ -338,5 +355,211 @@ test("getOverview returns the dashboard cards of a running bili", async () => {
   } finally {
     await harness.lifecycle.dispose();
     await close(server);
+  }
+});
+
+/** Saved settings with automatic start on (the default) at `port`. */
+const autoStartAt = (port: number) => ({ host: HOST, port, logLevel: "info" });
+
+const logLines = (view: View) => view.server.logs.map((entry) => entry.text);
+
+/** Waits a few watch intervals so a wrong start would have happened. */
+const afterSomeChecks = () =>
+  new Promise((resolve) => setTimeout(resolve, WATCH_INTERVAL_MS * 6));
+
+const isOwnRunning = (view: View) =>
+  view.server.state.status === "running" &&
+  view.server.state.owner === "plugin";
+
+test("automatic start runs a plugin-owned bili on load and unload stops it", async () => {
+  const port = await freePort();
+  const { harness, call } = await loadPlugin({}, autoStartAt(port));
+  let unloaded = false;
+  try {
+    const view = await waitFor(() => call("getState"), isOwnRunning);
+    assert.equal(view.settings.autoStart, true);
+    assert.equal(view.server.canStop, true);
+    assert.ok(
+      logLines(view).some((line) =>
+        line.endsWith("Starting automatically: the plugin loaded"),
+      ),
+    );
+    assert.equal(pidsOf(view).length, 1);
+
+    await harness.lifecycle.dispose();
+    unloaded = true;
+    assert.deepEqual(await probeAddress(HOST, port, 1000), { kind: "free" });
+  } finally {
+    if (!unloaded) await harness.lifecycle.dispose();
+  }
+});
+
+test("an external bili at load stays external and survives unload", async () => {
+  const port = await freePort();
+  const external = await listenExternalBili(port, "outside");
+  try {
+    const { harness, call } = await loadPlugin({}, autoStartAt(port));
+    try {
+      await afterSomeChecks();
+      const view = await call("getState");
+      assert.deepEqual(view.server.state, {
+        status: "running",
+        owner: "external",
+        instanceId: "outside",
+      });
+      assert.equal(pidsOf(view).length, 0);
+    } finally {
+      await harness.lifecycle.dispose();
+    }
+    assert.deepEqual(await probeAddress(HOST, port, 1000), {
+      kind: "healthy",
+      instanceId: "outside",
+    });
+  } finally {
+    await close(external);
+  }
+});
+
+test("the plugin takes over once the external bili is gone", async () => {
+  const port = await freePort();
+  const external = await listenExternalBili(port, "outside");
+  const { harness, call } = await loadPlugin({}, autoStartAt(port));
+  try {
+    await waitFor(
+      () => call("getState"),
+      (view) => view.server.state.status === "running",
+    );
+    await close(external);
+    const view = await waitFor(() => call("getState"), isOwnRunning);
+    assert.ok(
+      logLines(view).some((line) =>
+        line.endsWith("Starting automatically: the external bili is gone"),
+      ),
+    );
+  } finally {
+    await harness.lifecycle.dispose();
+  }
+});
+
+test("a plugin-owned bili that exits is started again", async () => {
+  const port = await freePort();
+  const { harness, call } = await loadPlugin({}, autoStartAt(port));
+  try {
+    await waitFor(() => call("getState"), isOwnRunning);
+    const firstPid = await healthPid(port);
+    process.kill(firstPid, "SIGKILL");
+
+    const view = await waitFor(
+      () => call("getState"),
+      (state) => isOwnRunning(state) && pidsOf(state).length === 2,
+    );
+    assert.notEqual(await healthPid(port), firstPid);
+    assert.ok(
+      logLines(view).some((line) =>
+        line.endsWith("Starting automatically: bili exited"),
+      ),
+    );
+  } finally {
+    await harness.lifecycle.dispose();
+  }
+});
+
+test("after Stop nothing starts until Start", async () => {
+  const port = await freePort();
+  const { harness, call } = await loadPlugin({}, autoStartAt(port));
+  try {
+    await waitFor(() => call("getState"), isOwnRunning);
+    await call("stop");
+    await waitFor(
+      () => call("getState"),
+      (view) => view.server.state.status === "stopped",
+    );
+    await afterSomeChecks();
+    const stopped = await call("getState");
+    assert.equal(stopped.server.state.status, "stopped");
+    assert.equal(pidsOf(stopped).length, 1);
+
+    await call("start");
+    await waitFor(() => call("getState"), isOwnRunning);
+    // Start resumes the watch: an exit is restarted again.
+    process.kill(await healthPid(port), "SIGKILL");
+    await waitFor(
+      () => call("getState"),
+      (view) => isOwnRunning(view) && pidsOf(view).length === 2,
+    );
+  } finally {
+    await harness.lifecycle.dispose();
+  }
+});
+
+test("another service on the port never leads to a start", async () => {
+  const port = await freePort();
+  const other = await listenUnrelatedHttp(port);
+  try {
+    const { harness, call } = await loadPlugin({}, autoStartAt(port));
+    try {
+      await afterSomeChecks();
+      const view = await call("getState");
+      assert.equal(view.server.state.status, "portInUse");
+      assert.equal(pidsOf(view).length, 0);
+    } finally {
+      await harness.lifecycle.dispose();
+    }
+  } finally {
+    await close(other);
+  }
+});
+
+test("a bili that cannot start is logged once per failure streak", async () => {
+  const port = await freePort();
+  const { harness, call } = await loadPlugin({}, autoStartAt(port), {
+    command: "bili-does-not-exist",
+    commandArgs: [],
+  });
+  try {
+    await afterSomeChecks();
+    const view = await call("getState");
+    assert.equal(view.server.state.status, "startFailed");
+    const failures = logLines(view).filter((line) => /ENOENT/.test(line));
+    assert.equal(failures.length, 1, logLines(view).join("\n"));
+  } finally {
+    await harness.lifecycle.dispose();
+  }
+});
+
+test("turning automatic start on starts bili at a free address right away", async () => {
+  const port = await freePort();
+  // The next scheduled check is a minute away, so only the save can start it.
+  const { harness, call } = await loadPlugin(
+    {},
+    { ...autoStartAt(port), autoStart: false },
+    { watchIntervalMs: 60_000 },
+  );
+  try {
+    await call("refresh");
+    assert.equal(pidsOf(await call("getState")).length, 0);
+    const saved = await call<SaveResult>("saveSettings", { autoStart: true });
+    assert.equal(saved.ok, true);
+    await waitFor(() => call("getState"), isOwnRunning);
+  } finally {
+    await harness.lifecycle.dispose();
+  }
+});
+
+test("the panel says a crashed bili will be started again", async () => {
+  const port = await freePort();
+  const { harness, call } = await loadPlugin({}, autoStartAt(port), {
+    watchIntervalMs: 60_000,
+  });
+  try {
+    await waitFor(() => call("getState"), isOwnRunning);
+    process.kill(await healthPid(port), "SIGKILL");
+    const view = await waitFor(
+      () => call("getState"),
+      (state) => state.server.state.status === "stopped",
+    );
+    assert.match(view.server.message ?? "", /the plugin will start it again/);
+  } finally {
+    await harness.lifecycle.dispose();
   }
 });

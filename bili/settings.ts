@@ -14,6 +14,8 @@ export type Settings = {
   host: string;
   port: number;
   logLevel: LogLevel;
+  /** Start bili when the plugin loads and whenever the address is free. */
+  autoStart: boolean;
 };
 
 export type SettingsField = keyof Settings;
@@ -23,6 +25,7 @@ export type SettingsEdit = {
   host?: string;
   port?: string;
   logLevel?: LogLevel;
+  autoStart?: boolean;
 };
 
 export type SettingsErrors = Partial<Record<SettingsField, string>>;
@@ -34,6 +37,7 @@ export const DEFAULT_SETTINGS: Settings = {
   host: "127.0.0.1",
   port: 18787,
   logLevel: "info",
+  autoStart: true,
 };
 
 const HOST_ERROR =
@@ -70,6 +74,7 @@ const storedSettingsSchema = z.object({
   host: hostSchema.catch(DEFAULT_SETTINGS.host),
   port: portNumberSchema.catch(DEFAULT_SETTINGS.port),
   logLevel: logLevelSchema.catch(DEFAULT_SETTINGS.logLevel),
+  autoStart: z.boolean().catch(DEFAULT_SETTINGS.autoStart),
 });
 
 /** Reads a stored value, falling back to defaults field by field. */
@@ -101,6 +106,7 @@ export function applySettingsEdit(
     if (logLevel.success) next.logLevel = logLevel.data;
     else errors.logLevel = "Choose Info or Debug.";
   }
+  if (edit.autoStart !== undefined) next.autoStart = edit.autoStart;
 
   return Object.keys(errors).length > 0
     ? { ok: false, errors }

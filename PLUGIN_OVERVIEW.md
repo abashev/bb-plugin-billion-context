@@ -26,6 +26,8 @@ not install or update it.
 
 ## How it behaves
 
-Opening the settings page or loading the plugin never starts bili. Closing the
-page leaves a running bili alone; disabling or uninstalling the plugin stops
-the bili it started. Failed starts are not retried automatically.
+With **Start automatically** on (the default), loading the plugin starts bili,
+and the plugin checks every 10 seconds that a bili answers at the address,
+starting its own when nothing does. A bili started elsewhere is left alone.
+Stop pauses this until Start. Closing the page leaves a running bili alone;
+disabling or uninstalling the plugin stops the bili it started.

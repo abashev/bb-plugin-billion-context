@@ -20,6 +20,7 @@ import {
   freePort,
   listenExternalBili,
   listenUnrelatedHttp,
+  settingsFor,
   waitFor,
 } from "./helpers.ts";
 
@@ -72,11 +73,11 @@ async function loadPlugin(
       },
     },
   });
+  await host.bb.storage.kv.set("settings", settingsFor(port));
   await factory(host.bb);
   const { harness } = host;
   const call = async <T = View>(method: string, input: unknown = null) =>
     (await harness.behavior.callRpc(method, input)) as T;
-  await call("saveSettings", { host: HOST, port: String(port) });
 
   const { providerEnvResolvers, providerEnvHealthResolvers } =
     harness.inspection.registrations;

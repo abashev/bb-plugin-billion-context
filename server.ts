@@ -3,6 +3,7 @@
 // Wires the bili controller to bb: settings live in bb.storage.kv and are
 // validated here, the settings page talks to the RPC methods below, and every
 // visible change publishes a realtime signal so open pages refetch the view.
+// With automatic start on, the watch keeps a plugin-owned bili running.
 // Unloading the plugin stops the bili process it started.
 import { existsSync } from "node:fs";
 import { defineRpcContract, type BbPluginApi } from "@get-bb/plugin-sdk";
@@ -16,6 +17,7 @@ import type { BiliCerts } from "./bili/codexEnv.ts";
 import { BiliController } from "./bili/controller.ts";
 import { dashboardUrl, fetchOverview } from "./bili/overview.ts";
 import { probeAddress } from "./bili/probe.ts";
+import { BiliWatch } from "./bili/watch.ts";
 import type { ControllerOptions, ServerSnapshot } from "./bili/controller.ts";
 import {
   LOG_LEVELS,
@@ -34,6 +36,7 @@ const settingsSchema = z.object({
   host: z.string(),
   port: z.number(),
   logLevel: logLevelSchema,
+  autoStart: z.boolean(),
 });
 
 const serverStateSchema = z.discriminatedUnion("status", [
@@ -111,6 +114,7 @@ export const rpcContract = defineRpcContract({
       host: z.string().optional(),
       port: z.string().optional(),
       logLevel: logLevelSchema.optional(),
+      autoStart: z.boolean().optional(),
     }),
     output: z.discriminatedUnion("ok", [
       z.object({ ok: z.literal(true), view: viewSchema }),
@@ -140,6 +144,8 @@ export type PluginOptions = Pick<ControllerOptions, "command" | "commandArgs"> &
   Partial<Omit<ControllerOptions, "command" | "commandArgs" | "onChange">> & {
     /** bili whose certificates Codex gets; defaults to `command` on PATH. */
     biliExecutable?: string;
+    /** How often automatic start checks the address; 10 s by default. */
+    watchIntervalMs?: number;
   };
 
 /** Whether Codex gets the bili variables, and why not when it does not. */
@@ -168,10 +174,16 @@ export function createPlugin(options: PluginOptions) {
     const certs =
       biliExecutable === null ? null : locateBiliCerts(biliExecutable, env);
 
-    const controller = new BiliController({
+    const controller: BiliController = new BiliController({
       ...options,
       command: resolvedCommand ?? options.command,
+      restartsAutomatically: (): boolean => watch.active,
       onChange: publish.run,
+    });
+    const watch = new BiliWatch({
+      controller,
+      settings: () => settings,
+      intervalMs: options.watchIntervalMs,
     });
 
     // The certificate can appear after load (bili creates it on first run),
@@ -259,7 +271,11 @@ export function createPlugin(options: PluginOptions) {
         throw error;
       }
       publish.run();
-      if (addressChanged) void controller.refresh(settings);
+      const turnedOn = next.autoStart && !previous.autoStart;
+      if (turnedOn || addressChanged) {
+        // The watch starts bili at a free address; otherwise just check it.
+        void (watch.active ? watch.check() : controller.refresh(settings));
+      }
       return { ok: true as const, view: view() };
     }
 
@@ -267,10 +283,13 @@ export function createPlugin(options: PluginOptions) {
       getState: () => view(),
       refresh: async () => view(await controller.refresh(settings)),
       start: () => {
+        watch.resume();
         void controller.start(settings);
         return view();
       },
       stop: () => {
+        // A stopped server stays stopped until Start or a plugin reload.
+        watch.pause();
         void controller.stop();
         return view();
       },
@@ -314,11 +333,15 @@ export function createPlugin(options: PluginOptions) {
     );
 
     bb.onDispose(async () => {
+      watch.dispose();
       publish.cancel();
       await controller.dispose();
     });
 
-    bb.log.info(`loaded; address ${describe(settings)}`);
+    bb.log.info(
+      `loaded; address ${describe(settings)}; automatic start ${settings.autoStart ? "on" : "off"}`,
+    );
+    watch.run();
   };
 }
 

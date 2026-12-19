@@ -6,7 +6,8 @@ A [bb](https://getbb.app) plugin that starts, stops, and watches a local
 
 The behaviour is specified in [SPEC.md](SPEC.md); the implementation plan is in
 [docs/PLAN.md](docs/PLAN.md). The overview panel was added through
-[SPEC-overview-panel.md](SPEC-overview-panel.md).
+[SPEC-overview-panel.md](SPEC-overview-panel.md), automatic start through
+[SPEC-autostart.md](SPEC-autostart.md).
 
 ## Requirements
 
@@ -57,6 +58,22 @@ Settings:
 - **Logging level** (default Info) — Info runs bili with `ACP_DEBUG=0` and
   hides debug lines; Debug passes `--debug`. A change applies on the next
   start.
+- **Start automatically** (default on) — see below.
+
+### Automatic start
+
+With **Start automatically** on, the plugin starts its own bili when it loads
+and then checks the address every 10 seconds, with or without the settings
+page open. When nothing answers there, it starts bili again: after an external
+bili went away or after its own bili exited. An external bili and other
+services on the port are left alone, so a bili started elsewhere first (for
+example by the Claude Code hook of billion-context) keeps running and the
+plugin takes over only once it is gone. Each automatic start is logged with
+its reason; while starts keep failing, only the first failure is logged.
+
+**Stop** pauses automatic start until **Start** or a plugin reload, so a
+stopped server stays stopped. Unloading the plugin stops only the bili it
+started.
 
 ### Overview panel
 

@@ -510,3 +510,74 @@ test("unloading during startup stops the new process", async () => {
   await starting;
   assert.deepEqual(await probeAddress(HOST, port, 500), { kind: "free" });
 });
+
+test("an automatic start logs its reason and keeps the earlier log", async () => {
+  const port = await freePort();
+  const controller = createFakeController({ FAKE_BILI_CRASH_MS: "300" });
+  await withController(controller, async () => {
+    await controller.start(settingsFor(port));
+    await waitFor(
+      () => controller.snapshot(),
+      (value) => value.state.status === "stopped",
+    );
+
+    const snapshot = await controller.start(settingsFor(port), {
+      reason: "bili exited",
+    });
+    assert.equal(snapshot.state.status, "running");
+    const lines = logText(snapshot);
+    // The crash stays above the restart.
+    const crash = lines.findIndex((line) =>
+      line.includes("exited with code 3"),
+    );
+    const reason = lines.findIndex((line) =>
+      line.endsWith("[plugin] Starting automatically: bili exited"),
+    );
+    assert.ok(crash !== -1 && reason > crash, lines.join("\n"));
+    assert.equal(startedProcesses(snapshot), 2);
+  });
+});
+
+test("a quiet start adds no plugin lines to the log", async () => {
+  const port = await freePort();
+  const controller = createFakeController(
+    {},
+    { command: "bili-does-not-exist", commandArgs: [] },
+  );
+  await withController(controller, async () => {
+    const first = await controller.start(settingsFor(port), {
+      reason: "the plugin loaded",
+    });
+    const logged = logText(first);
+    assert.ok(logged.some((line) => /ENOENT/.test(line)));
+
+    const again = await controller.start(settingsFor(port), {
+      reason: "retrying",
+      quiet: true,
+    });
+    assert.deepEqual(again.state, { status: "startFailed" });
+    assert.match(again.message ?? "", /Could not find bili-does-not-exist/);
+    // Wait out the exit line's grace period before comparing.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.deepEqual(logText(controller.snapshot()), logged);
+  });
+});
+
+test("an unexpected exit says the plugin starts bili again when it does", async () => {
+  const port = await freePort();
+  const controller = createFakeController(
+    { FAKE_BILI_CRASH_MS: "300" },
+    { restartsAutomatically: () => true },
+  );
+  await withController(controller, async () => {
+    await controller.start(settingsFor(port));
+    const snapshot = await waitFor(
+      () => controller.snapshot(),
+      (value) => value.state.status === "stopped",
+    );
+    assert.match(
+      snapshot.message ?? "",
+      /exited with code 3 unexpectedly; the plugin will start it again/,
+    );
+  });
+});

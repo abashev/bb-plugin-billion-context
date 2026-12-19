@@ -2,7 +2,8 @@
 //
 // One settings section on the plugin's page in Settings → Installed plugins:
 // server status with Start and Stop, the address and logging level, and the
-// live output of the bili process the plugin started. All decisions live in
+// live output of the bili process the plugin started, and the automatic start
+// switch. All decisions live in
 // server.ts; this page renders the view it returns and refetches it on every
 // realtime signal and periodically while the page is visible.
 //
@@ -27,6 +28,7 @@ import type { ExperimentalSidebarFooterDisclosureProps } from "@get-bb/plugin-sd
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import {
   Select,
   SelectContent,
@@ -139,8 +141,12 @@ function BiliSettings() {
     host?: string;
     port?: string;
     logLevel?: LogLevel;
+    autoStart?: boolean;
   }): Promise<boolean> => {
-    const fields = Object.keys(edit) as (keyof FieldErrors)[];
+    // The switch cannot be invalid, so it has no error to show or clear.
+    const fields = Object.keys(edit).filter(
+      (field): field is keyof FieldErrors => field !== "autoStart",
+    );
     let saved = false;
     await apply(async () => {
       const result = await rpc.call("saveSettings", edit);
@@ -292,6 +298,17 @@ function BiliSettings() {
                 <SelectItem value="debug">Debug</SelectItem>
               </SelectContent>
             </Select>
+          }
+        />
+        <SettingsListItem
+          title="Start automatically"
+          description="Starts bili when the plugin loads and again whenever nothing runs at the address. Stop pauses this until Start."
+          control={
+            <Switch
+              aria-label="Start automatically"
+              checked={settings.autoStart}
+              onCheckedChange={(autoStart: boolean) => void save({ autoStart })}
+            />
           }
         />
       </SettingsList>
