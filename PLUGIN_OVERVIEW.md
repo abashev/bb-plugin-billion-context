@@ -14,6 +14,9 @@ terminal, and see at a glance whether the proxy your agents talk to is up.
   restarted behind your back.
 - Live output of the process the plugin started, trimmed to the newest 500
   lines and kept after Stop so you can read why it exited.
+- A **Billion Context** panel in the sidebar footer with the bili dashboard's
+  headline numbers (sessions, savings, payback, cache hit rate, tokens and
+  spend), refreshed every 30 seconds while it is open.
 
 ## Before you start
 

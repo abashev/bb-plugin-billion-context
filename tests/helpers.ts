@@ -36,6 +36,26 @@ export async function listenExternalBili(
   );
 }
 
+/** An HTTP server answering health and overview, like a running bili. */
+export async function listenOverviewBili(
+  port: number,
+  overview: Record<string, unknown>,
+): Promise<Server> {
+  return listen(
+    createHttpServer((req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify(
+          req.url === "/__bili/overview"
+            ? { overview }
+            : { ok: true, instanceId: "overview-instance" },
+        ),
+      );
+    }),
+    port,
+  );
+}
+
 /** An HTTP server that is not bili. */
 export async function listenUnrelatedHttp(port: number): Promise<Server> {
   return listen(

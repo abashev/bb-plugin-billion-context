@@ -11,6 +11,7 @@ import {
   fakeBiliOptions,
   freePort,
   listenExternalBili,
+  listenOverviewBili,
   waitFor,
 } from "./helpers.ts";
 
@@ -299,5 +300,43 @@ test("an external bili survives page use, log level changes, and unload", async 
     });
   } finally {
     await close(external);
+  }
+});
+
+test("getOverview reads the saved address and reports a stopped bili", async () => {
+  const port = await freePort();
+  const { harness, call } = await loadPlugin();
+  try {
+    await call<SaveResult>("saveSettings", { host: HOST, port: String(port) });
+    assert.deepEqual(await call("getOverview"), {
+      dashboardUrl: `http://${HOST}:${port}/__bili/#/overview`,
+      result: { ok: false, message: `bili is not running at ${HOST}:${port}.` },
+    });
+  } finally {
+    await harness.lifecycle.dispose();
+  }
+});
+
+test("getOverview returns the dashboard cards of a running bili", async () => {
+  const port = await freePort();
+  const server = await listenOverviewBili(port, {
+    sessions: 3,
+    requests: 12_345,
+  });
+  const { harness, call } = await loadPlugin();
+  try {
+    await call<SaveResult>("saveSettings", { host: HOST, port: String(port) });
+    const overview = await call<{
+      result: { ok: true; cards: { id: string; value: string }[] };
+    }>("getOverview");
+    assert.equal(overview.result.ok, true);
+    assert.equal(overview.result.cards.length, 10);
+    assert.deepEqual(overview.result.cards.slice(0, 2), [
+      { id: "sessions", title: "Total sessions", value: "3", tone: null },
+      { id: "requests", title: "Total requests", value: "12K", tone: null },
+    ]);
+  } finally {
+    await harness.lifecycle.dispose();
+    await close(server);
   }
 });

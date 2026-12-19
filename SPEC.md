@@ -39,6 +39,13 @@ During initial detection, startup and shutdown, show progress text and disable b
 - A read-only, scrollable **Logs** pane shows recent server output, launch failures and exit messages as they occur. Keep a bounded tail of the latest 500 lines, available after Stop until the next Start or plugin unload. Render output as plain text.
 - Show the **Logs** pane only once this plugin has launched bili; hide it for an external instance and before the first Start. Do not mix in logs from other bili processes or previous runs.
 
+## Overview panel
+
+A **Billion Context** disclosure in the bb sidebar footer shows the ten cards
+of the bili dashboard's Overview page, read from `GET /__bili/overview` at the
+saved address by the plugin server. Details:
+[SPEC-overview-panel.md](SPEC-overview-panel.md).
+
 ## Tech stack and project structure
 
 Target bb 0.52.0 with its matching `@get-bb/plugin-sdk`, TypeScript, React and the local `bili` CLI. The reference CLI version is 0.1.219. Use bb's settings section and native control styles.
@@ -47,7 +54,9 @@ Target bb 0.52.0 with its matching `@get-bb/plugin-sdk`, TypeScript, React and t
 |---|---|
 | `package.json` | Plugin manifest and development commands |
 | `server.ts` | Settings, child process ownership, health checks and log access |
-| `app.tsx` | Settings panel, controls, status and log view |
+| `app.tsx` | Settings panel, controls, status and log view; sidebar-footer overview panel |
+| `bili/overview.ts` | Reads and formats the bili overview statistics |
+| `bili/overview-cards.ts` | Ids and titles of the ten overview cards, shared with the panel |
 | `tests/` | State, process and panel tests |
 | `SPEC.md` | V1 requirements |
 

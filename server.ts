@@ -7,6 +7,7 @@
 import { defineRpcContract, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { BiliController } from "./bili/controller.ts";
+import { dashboardUrl, fetchOverview } from "./bili/overview.ts";
 import type { ControllerOptions, ServerSnapshot } from "./bili/controller.ts";
 import {
   LOG_LEVELS,
@@ -63,6 +64,25 @@ const settingsErrorsSchema = z.object({
   logLevel: z.string().optional(),
 });
 
+const overviewSchema = z.object({
+  dashboardUrl: z.string(),
+  result: z.discriminatedUnion("ok", [
+    z.object({
+      ok: z.literal(true),
+      cards: z.array(
+        z.object({
+          id: z.string(),
+          title: z.string(),
+          value: z.string(),
+          tone: z.enum(["good", "bad"]).nullable(),
+        }),
+      ),
+    }),
+    z.object({ ok: z.literal(false), message: z.string() }),
+  ]),
+});
+export type Overview = z.infer<typeof overviewSchema>;
+
 export const rpcContract = defineRpcContract({
   /** Current view without touching the network. */
   getState: { input: z.null(), output: viewSchema },
@@ -88,6 +108,8 @@ export const rpcContract = defineRpcContract({
       }),
     ]),
   },
+  /** Reads bili's overview statistics at the saved address; read-only. */
+  getOverview: { input: z.null(), output: overviewSchema },
 });
 
 /** Realtime channel the settings page listens on; carries no payload. */
@@ -96,6 +118,7 @@ export const CHANGED_CHANNEL = "billion-context-changed";
 const SETTINGS_KEY = "settings";
 const PUBLISH_INTERVAL_MS = 100;
 const ADDRESS_LOCKED = "Stop the server before changing the address.";
+const OVERVIEW_TIMEOUT_MS = 5000;
 
 export type PluginOptions = Pick<ControllerOptions, "command" | "commandArgs"> &
   Partial<Omit<ControllerOptions, "command" | "commandArgs" | "onChange">>;
@@ -159,6 +182,13 @@ export function createPlugin(options: PluginOptions) {
       stop: () => {
         void controller.stop();
         return view();
+      },
+      getOverview: async () => {
+        const { host, port } = settings;
+        return {
+          dashboardUrl: dashboardUrl(host, port),
+          result: await fetchOverview(host, port, OVERVIEW_TIMEOUT_MS),
+        };
       },
       saveSettings: (edit) => {
         const result = saving.then(() => save(edit));

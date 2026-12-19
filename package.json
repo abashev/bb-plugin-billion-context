@@ -31,7 +31,10 @@
     "name": "Billion Context",
     "description": "Start, stop, and watch a local billion-context (bili) proxy from bb settings, with live status and logs.",
     "branding": {
-      "icon": "Infinity"
+      "icon": "./icons/infinity.svg",
+      "experimental_icons": {
+        "infinity": "./icons/infinity.svg"
+      }
     },
     "server": "./server.ts",
     "app": "./app.tsx"

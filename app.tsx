@@ -5,6 +5,9 @@
 // live output of the bili process the plugin started. All decisions live in
 // server.ts; this page renders the view it returns and refetches it on every
 // realtime signal and periodically while the page is visible.
+//
+// A sidebar-footer disclosure shows the bili dashboard's overview cards,
+// already formatted by the server, and refreshes them while it is open.
 import {
   useCallback,
   useEffect,
@@ -13,8 +16,16 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
-import { definePluginApp, useRealtime, useRpc } from "@get-bb/plugin-sdk/app";
+import {
+  UrlLink,
+  definePluginApp,
+  useBbNavigate,
+  useRealtime,
+  useRpc,
+} from "@get-bb/plugin-sdk/app";
+import type { ExperimentalSidebarFooterDisclosureProps } from "@get-bb/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
+import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -30,11 +41,14 @@ import {
   SettingsListMessage,
 } from "@/components/ui/settings-section";
 import { cn } from "@/lib/utils";
-import type { View, rpcContract } from "./server";
+import { OVERVIEW_CARDS } from "./bili/overview-cards.ts";
+import type { Overview, View, rpcContract } from "./server";
 
 /** Matches CHANGED_CHANNEL in server.ts. */
 const CHANGED_CHANNEL = "billion-context-changed";
 const POLL_INTERVAL_MS = 3000;
+const OVERVIEW_POLL_INTERVAL_MS = 30_000;
+const PLUGIN_NAME = "Billion Context";
 
 type ServerState = View["server"]["state"];
 type LogLevel = View["settings"]["logLevel"];
@@ -47,6 +61,13 @@ export default definePluginApp((app) => {
     description:
       "Run a local billion-context proxy and see whether it is healthy.",
     component: BiliSettings,
+  });
+  app.experimental_sidebarFooter.register({
+    kind: "disclosure",
+    id: "overview",
+    label: PLUGIN_NAME,
+    icon: "billion-context/infinity",
+    component: OverviewPanel,
   });
 });
 
@@ -255,6 +276,148 @@ function BiliSettings() {
         <SettingsList title="Logs">
           <LogPane lines={server.logs} />
         </SettingsList>
+      )}
+    </div>
+  );
+}
+
+type OverviewCards = Extract<Overview["result"], { ok: true }>["cards"];
+
+const HEADER_BUTTON_CLASS =
+  "flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring disabled:opacity-50";
+
+/** Placeholder cells shown until the first overview arrives. */
+const LOADING_CARDS: OverviewCards = OVERVIEW_CARDS.map(({ id, title }) => ({
+  id,
+  title,
+  value: "—",
+  tone: null,
+}));
+
+/** The sidebar-footer panel with bili's overview cards. */
+function OverviewPanel({ dismiss }: ExperimentalSidebarFooterDisclosureProps) {
+  const rpc = useRpc<typeof rpcContract>();
+  const navigate = useBbNavigate();
+  const [overview, setOverview] = useState<Overview | null>(null);
+  const [cards, setCards] = useState<OverviewCards | null>(null);
+  const [refreshFailed, setRefreshFailed] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const latestRequest = useRef(0);
+
+  // Only the newest request may update the panel.
+  const load = useCallback(async () => {
+    const id = ++latestRequest.current;
+    setRefreshing(true);
+    try {
+      const next = await rpc.call("getOverview", null);
+      if (id !== latestRequest.current) return;
+      setOverview(next);
+      setCards(next.result.ok ? next.result.cards : null);
+      setRefreshFailed(false);
+    } catch {
+      if (id === latestRequest.current) setRefreshFailed(true);
+    } finally {
+      if (id === latestRequest.current) setRefreshing(false);
+    }
+  }, [rpc]);
+
+  // bb mounts the panel only while it is open, so the timer stops on close.
+  useEffect(() => {
+    // load() sets state only after the RPC resolves, not synchronously.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void load();
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") void load();
+    }, OVERVIEW_POLL_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, [load]);
+
+  const unavailable =
+    overview !== null && !overview.result.ok ? overview.result.message : null;
+
+  return (
+    <div className="flex min-h-0 flex-col">
+      <div className="flex h-9 min-w-0 shrink-0 items-center gap-1 border-b border-sidebar-border px-1.5">
+        <span className="flex-1 truncate px-1.5 text-2xs font-medium text-sidebar-foreground">
+          {PLUGIN_NAME}
+        </span>
+        <button
+          type="button"
+          aria-label="Reload Billion Context overview"
+          disabled={refreshing}
+          className={HEADER_BUTTON_CLASS}
+          onClick={() => void load()}
+        >
+          <Icon
+            name="RotateCcw"
+            aria-hidden
+            className={cn("size-3.5", refreshing && "animate-spin")}
+          />
+        </button>
+        <button
+          type="button"
+          aria-label="Collapse Billion Context overview"
+          className={HEADER_BUTTON_CLASS}
+          onClick={dismiss}
+        >
+          <Icon name="ChevronDown" aria-hidden className="size-4" />
+        </button>
+      </div>
+
+      {unavailable !== null ? (
+        <div className="space-y-1 px-3 py-3 text-2xs text-muted-foreground">
+          <p>{unavailable}</p>
+          <button
+            type="button"
+            className="font-medium text-sidebar-foreground underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+            onClick={() => navigate.experimental_toSettings()}
+          >
+            Open settings
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-1 p-1.5" aria-busy={refreshing}>
+          {(cards ?? LOADING_CARDS).map((card) => (
+            <div
+              key={card.id}
+              className="min-w-0 rounded-md border border-sidebar-border px-2 py-1"
+            >
+              <div className="truncate text-2xs text-muted-foreground">
+                {card.title}
+              </div>
+              <div
+                className={cn(
+                  "truncate text-sm font-semibold tabular-nums text-sidebar-foreground",
+                  card.tone === "good" &&
+                    "text-[#1a7f37] [.dark_&]:text-[#3fb950]",
+                  card.tone === "bad" &&
+                    "text-[#cf222e] [.dark_&]:text-[#f85149]",
+                )}
+              >
+                {card.value}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {refreshFailed && (
+        <p role="status" className="px-3 pb-1 text-2xs text-destructive">
+          Couldn’t refresh overview.
+        </p>
+      )}
+
+      {overview !== null && (
+        <div className="border-t border-sidebar-border px-3 py-1.5">
+          <UrlLink
+            href={overview.dashboardUrl}
+            target="_blank"
+            className="inline-flex items-center gap-1 text-2xs text-muted-foreground hover:text-sidebar-foreground"
+          >
+            Open dashboard
+            <Icon name="ExternalLink" aria-hidden className="size-3" />
+          </UrlLink>
+        </div>
       )}
     </div>
   );

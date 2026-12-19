@@ -5,7 +5,8 @@ A [bb](https://getbb.app) plugin that starts, stops, and watches a local
 (`bili`) from bb settings, with a live health status and the process output.
 
 The behaviour is specified in [SPEC.md](SPEC.md); the implementation plan is in
-[docs/PLAN.md](docs/PLAN.md).
+[docs/PLAN.md](docs/PLAN.md). The overview panel was added through
+[SPEC-overview-panel.md](SPEC-overview-panel.md).
 
 ## Requirements
 
@@ -49,6 +50,17 @@ Settings:
 - **Logging level** (default Info) — Info runs bili with `ACP_DEBUG=0` and
   hides debug lines; Debug passes `--debug`. A change applies on the next
   start.
+
+### Overview panel
+
+The **Billion Context** button (∞) in the bb sidebar footer, next to Provider
+usage, opens a compact panel with the ten cards from the bili dashboard's
+Overview page in two columns: sessions, requests, compressed and net savings,
+compression payback, cache hit rate, input, cached and output tokens, and
+spend. Savings are green; payback is green or red by sign. The panel reads
+`GET /__bili/overview` at the saved address when it opens, every 30 seconds
+while it stays open, and on the reload button. **Open dashboard** links to the
+full page. The panel never starts or stops bili.
 
 Host and port are locked while the plugin's bili runs. Start runs
 `bili start --host <host> --port <port> [--debug]`; Stop sends SIGTERM to that
