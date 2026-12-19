@@ -1,0 +1,190 @@
+// bb-plugin-billion-context — backend entry.
+//
+// Wires the bili controller to bb: settings live in bb.storage.kv and are
+// validated here, the settings page talks to the RPC methods below, and every
+// visible change publishes a realtime signal so open pages refetch the view.
+// Unloading the plugin stops the bili process it started.
+import { defineRpcContract, type BbPluginApi } from "@get-bb/plugin-sdk";
+import { z } from "zod";
+import { BiliController } from "./bili/controller.ts";
+import type { ControllerOptions, ServerSnapshot } from "./bili/controller.ts";
+import {
+  LOG_LEVELS,
+  applySettingsEdit,
+  parseStoredSettings,
+} from "./bili/settings.ts";
+import type { Settings, SettingsErrors } from "./bili/settings.ts";
+
+const logLevelSchema = z.enum(LOG_LEVELS);
+
+const settingsSchema = z.object({
+  host: z.string(),
+  port: z.number(),
+  logLevel: logLevelSchema,
+});
+
+const serverStateSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("checking") }),
+  z.object({ status: z.literal("starting") }),
+  z.object({ status: z.literal("stopping") }),
+  z.object({ status: z.literal("stopped") }),
+  z.object({
+    status: z.literal("running"),
+    owner: z.enum(["plugin", "external"]),
+    instanceId: z.string(),
+  }),
+  z.object({ status: z.literal("portInUse") }),
+  z.object({ status: z.literal("unhealthy") }),
+  z.object({ status: z.literal("startFailed") }),
+]);
+
+const viewSchema = z.object({
+  settings: settingsSchema,
+  server: z.object({
+    state: serverStateSchema,
+    message: z.string().nullable(),
+    canStart: z.boolean(),
+    canStop: z.boolean(),
+    addressLocked: z.boolean(),
+    runLogLevel: logLevelSchema.nullable(),
+    logsAvailable: z.boolean(),
+    logs: z.array(z.object({ id: z.number(), text: z.string() })),
+  }),
+});
+export type View = z.infer<typeof viewSchema>;
+
+const settingsErrorsSchema = z.object({
+  host: z.string().optional(),
+  port: z.string().optional(),
+  logLevel: z.string().optional(),
+});
+
+export const rpcContract = defineRpcContract({
+  /** Current view without touching the network. */
+  getState: { input: z.null(), output: viewSchema },
+  /** Checks the address first; the page calls it on open and periodically. */
+  refresh: { input: z.null(), output: viewSchema },
+  /** Begins starting bili; progress arrives through realtime signals. */
+  start: { input: z.null(), output: viewSchema },
+  /** Begins stopping the plugin-owned bili; never stops anything else. */
+  stop: { input: z.null(), output: viewSchema },
+  /** Saves the given fields; port arrives as typed so it can be validated. */
+  saveSettings: {
+    input: z.object({
+      host: z.string().optional(),
+      port: z.string().optional(),
+      logLevel: logLevelSchema.optional(),
+    }),
+    output: z.discriminatedUnion("ok", [
+      z.object({ ok: z.literal(true), view: viewSchema }),
+      z.object({
+        ok: z.literal(false),
+        errors: settingsErrorsSchema,
+        view: viewSchema,
+      }),
+    ]),
+  },
+});
+
+/** Realtime channel the settings page listens on; carries no payload. */
+export const CHANGED_CHANNEL = "billion-context-changed";
+
+const SETTINGS_KEY = "settings";
+const PUBLISH_INTERVAL_MS = 100;
+const ADDRESS_LOCKED = "Stop the server before changing the address.";
+
+export type PluginOptions = Pick<ControllerOptions, "command" | "commandArgs"> &
+  Partial<Omit<ControllerOptions, "command" | "commandArgs" | "onChange">>;
+
+/** Builds the plugin factory; tests pass a fake bili executable. */
+export function createPlugin(options: PluginOptions) {
+  return async function plugin(bb: BbPluginApi) {
+    let settings = parseStoredSettings(await bb.storage.kv.get(SETTINGS_KEY));
+    const publish = throttle(
+      () => bb.realtime.publish(CHANGED_CHANNEL, null),
+      PUBLISH_INTERVAL_MS,
+    );
+    const controller = new BiliController({
+      ...options,
+      onChange: publish.run,
+    });
+
+    const view = (server: ServerSnapshot = controller.snapshot()): View => ({
+      settings,
+      server,
+    });
+
+    bb.rpc.register(rpcContract, {
+      getState: () => view(),
+      refresh: async () => view(await controller.refresh(settings)),
+      start: () => {
+        void controller.start(settings);
+        return view();
+      },
+      stop: () => {
+        void controller.stop();
+        return view();
+      },
+      saveSettings: async (edit) => {
+        const result = applySettingsEdit(settings, edit);
+        if (!result.ok)
+          return { ok: false as const, errors: result.errors, view: view() };
+
+        const next = result.settings;
+        const addressChanged =
+          next.host !== settings.host || next.port !== settings.port;
+        if (addressChanged && controller.snapshot().addressLocked) {
+          const errors: SettingsErrors = {};
+          if (next.host !== settings.host) errors.host = ADDRESS_LOCKED;
+          if (next.port !== settings.port) errors.port = ADDRESS_LOCKED;
+          return { ok: false as const, errors, view: view() };
+        }
+
+        await bb.storage.kv.set(SETTINGS_KEY, next);
+        settings = next;
+        publish.run();
+        if (addressChanged) void controller.refresh(settings);
+        return { ok: true as const, view: view() };
+      },
+    });
+
+    bb.onDispose(async () => {
+      publish.cancel();
+      await controller.dispose();
+    });
+
+    bb.log.info(`loaded; address ${describe(settings)}`);
+  };
+}
+
+export default createPlugin({ command: "bili" });
+
+function describe(settings: Settings): string {
+  return `${settings.host}:${settings.port}`;
+}
+
+/** Runs `fn` at most once per `ms`, always ending with a trailing call. */
+function throttle(fn: () => void, ms: number) {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let pending = false;
+  const run = () => {
+    if (timer !== null) {
+      pending = true;
+      return;
+    }
+    fn();
+    timer = setTimeout(() => {
+      timer = null;
+      if (pending) {
+        pending = false;
+        run();
+      }
+    }, ms);
+  };
+  const cancel = () => {
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+    pending = false;
+  };
+  return { run, cancel };
+}

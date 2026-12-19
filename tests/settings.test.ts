@@ -1,0 +1,86 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  DEFAULT_SETTINGS,
+  applySettingsEdit,
+  parseStoredSettings,
+} from "../bili/settings.ts";
+
+test("defaults to 127.0.0.1:18787 with Info logging", () => {
+  assert.deepEqual(DEFAULT_SETTINGS, {
+    host: "127.0.0.1",
+    port: 18787,
+    logLevel: "info",
+  });
+  assert.deepEqual(parseStoredSettings(undefined), DEFAULT_SETTINGS);
+});
+
+test("keeps valid stored fields and replaces broken ones", () => {
+  assert.deepEqual(
+    parseStoredSettings({ host: "localhost", port: 0, logLevel: "debug" }),
+    { host: "localhost", port: 18787, logLevel: "debug" },
+  );
+  assert.deepEqual(parseStoredSettings("garbage"), DEFAULT_SETTINGS);
+});
+
+test("accepts host names and IP addresses", () => {
+  for (const host of ["127.0.0.1", "localhost", "my-box.local", "::1"]) {
+    const result = applySettingsEdit(DEFAULT_SETTINGS, { host });
+    assert.equal(result.ok, true, host);
+  }
+});
+
+test("trims the host before saving", () => {
+  const result = applySettingsEdit(DEFAULT_SETTINGS, { host: "  localhost " });
+  assert.deepEqual(result, {
+    ok: true,
+    settings: { ...DEFAULT_SETTINGS, host: "localhost" },
+  });
+});
+
+test("rejects a blank host or one with a scheme, port, or path", () => {
+  for (const host of ["", "   ", "http://localhost", "localhost:80", "a/b"]) {
+    const result = applySettingsEdit(DEFAULT_SETTINGS, { host });
+    assert.equal(result.ok, false, host);
+    if (!result.ok) assert.ok(result.errors.host, host);
+  }
+});
+
+test("accepts whole ports from 1 to 65535", () => {
+  for (const port of ["1", "8787", "65535"]) {
+    const result = applySettingsEdit(DEFAULT_SETTINGS, { port });
+    assert.deepEqual(result, {
+      ok: true,
+      settings: { ...DEFAULT_SETTINGS, port: Number(port) },
+    });
+  }
+});
+
+test("rejects fractional, zero, out-of-range, and non-numeric ports", () => {
+  for (const port of ["1.5", "0", "65536", "", "abc", "-1", "1e3"]) {
+    const result = applySettingsEdit(DEFAULT_SETTINGS, { port });
+    assert.equal(result.ok, false, port);
+    if (!result.ok) {
+      assert.equal(result.errors.port, "Enter a whole number from 1 to 65535.");
+    }
+  }
+});
+
+test("a failed edit reports every invalid field and changes nothing", () => {
+  const result = applySettingsEdit(DEFAULT_SETTINGS, {
+    host: "",
+    port: "0",
+    logLevel: "debug",
+  });
+  assert.equal(result.ok, false);
+  if (!result.ok)
+    assert.deepEqual(Object.keys(result.errors).sort(), ["host", "port"]);
+});
+
+test("changes the logging level on its own", () => {
+  const result = applySettingsEdit(DEFAULT_SETTINGS, { logLevel: "debug" });
+  assert.deepEqual(result, {
+    ok: true,
+    settings: { ...DEFAULT_SETTINGS, logLevel: "debug" },
+  });
+});

@@ -1,0 +1,101 @@
+// Plugin settings: the stored shape, defaults, and server-side validation.
+//
+// The settings page edits one field at a time. Each edit is validated here on
+// the server; an invalid value is reported next to its field and the last
+// valid value stays saved.
+import { isIP } from "node:net";
+import { z } from "zod";
+
+export const LOG_LEVELS = ["info", "debug"] as const;
+export type LogLevel = (typeof LOG_LEVELS)[number];
+
+export type Settings = {
+  host: string;
+  port: number;
+  logLevel: LogLevel;
+};
+
+export type SettingsField = keyof Settings;
+
+/** A partial edit as typed by the user; host and port arrive as raw text. */
+export type SettingsEdit = {
+  host?: string;
+  port?: string;
+  logLevel?: LogLevel;
+};
+
+export type SettingsErrors = Partial<Record<SettingsField, string>>;
+
+export type SettingsEditResult =
+  { ok: true; settings: Settings } | { ok: false; errors: SettingsErrors };
+
+export const DEFAULT_SETTINGS: Settings = {
+  host: "127.0.0.1",
+  port: 18787,
+  logLevel: "info",
+};
+
+const HOST_ERROR =
+  "Enter a host name or IP address without a scheme, port, or path.";
+const PORT_ERROR = "Enter a whole number from 1 to 65535.";
+
+const HOSTNAME =
+  /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i;
+
+const hostSchema = z
+  .string()
+  .trim()
+  .min(1, "Enter a host.")
+  .refine((value) => isIP(value) !== 0 || HOSTNAME.test(value), HOST_ERROR);
+
+const portNumberSchema = z.number().int().min(1).max(65535);
+
+const portTextSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{1,5}$/)
+  .transform(Number)
+  .pipe(portNumberSchema);
+
+const logLevelSchema = z.enum(LOG_LEVELS);
+
+const storedSettingsSchema = z.object({
+  host: hostSchema.catch(DEFAULT_SETTINGS.host),
+  port: portNumberSchema.catch(DEFAULT_SETTINGS.port),
+  logLevel: logLevelSchema.catch(DEFAULT_SETTINGS.logLevel),
+});
+
+/** Reads a stored value, falling back to defaults field by field. */
+export function parseStoredSettings(value: unknown): Settings {
+  const parsed = storedSettingsSchema.safeParse(value ?? {});
+  return parsed.success ? parsed.data : { ...DEFAULT_SETTINGS };
+}
+
+/** Applies a partial edit to the current settings, validating each field. */
+export function applySettingsEdit(
+  current: Settings,
+  edit: SettingsEdit,
+): SettingsEditResult {
+  const next: Settings = { ...current };
+  const errors: SettingsErrors = {};
+
+  if (edit.host !== undefined) {
+    const host = hostSchema.safeParse(edit.host);
+    if (host.success) next.host = host.data;
+    else errors.host = host.error.issues[0]?.message ?? HOST_ERROR;
+  }
+  if (edit.port !== undefined) {
+    const port = portTextSchema.safeParse(edit.port);
+    if (port.success) next.port = port.data;
+    else errors.port = PORT_ERROR;
+  }
+  if (edit.logLevel !== undefined) {
+    const logLevel = logLevelSchema.safeParse(edit.logLevel);
+    if (logLevel.success) next.logLevel = logLevel.data;
+    else errors.logLevel = "Choose Info or Debug.";
+  }
+
+  return Object.keys(errors).length > 0
+    ? { ok: false, errors }
+    : { ok: true, settings: next };
+}

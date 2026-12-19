@@ -1,0 +1,7 @@
+dist/
+node_modules/
+components/ui/
+lib/
+hooks/
+package-lock.json
+SPEC.md
