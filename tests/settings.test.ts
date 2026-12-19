@@ -7,12 +7,13 @@ import {
   parseStoredSettings,
 } from "../bili/settings.ts";
 
-test("defaults to 127.0.0.1:18787 with Info logging and automatic start", () => {
+test("defaults to 127.0.0.1:18787 with Info logging, automatic start and the meter", () => {
   assert.deepEqual(DEFAULT_SETTINGS, {
     host: "127.0.0.1",
     port: 18787,
     logLevel: "info",
     autoStart: true,
+    showMeter: true,
   });
   assert.deepEqual(parseStoredSettings(undefined), DEFAULT_SETTINGS);
 });
@@ -24,8 +25,15 @@ test("keeps valid stored fields and replaces broken ones", () => {
       port: 0,
       logLevel: "debug",
       autoStart: false,
+      showMeter: false,
     }),
-    { host: "localhost", port: 18787, logLevel: "debug", autoStart: false },
+    {
+      host: "localhost",
+      port: 18787,
+      logLevel: "debug",
+      autoStart: false,
+      showMeter: false,
+    },
   );
   // Settings saved before automatic start existed turn it on.
   assert.equal(
@@ -34,6 +42,9 @@ test("keeps valid stored fields and replaces broken ones", () => {
     true,
   );
   assert.equal(parseStoredSettings({ autoStart: "yes" }).autoStart, true);
+  // Settings saved before the meter existed show it.
+  assert.equal(parseStoredSettings({ autoStart: false }).showMeter, true);
+  assert.equal(parseStoredSettings({ showMeter: "no" }).showMeter, true);
   assert.deepEqual(parseStoredSettings("garbage"), DEFAULT_SETTINGS);
 });
 
@@ -115,5 +126,12 @@ test("saves the automatic start switch", () => {
   assert.deepEqual(applySettingsEdit(DEFAULT_SETTINGS, { autoStart: false }), {
     ok: true,
     settings: { ...DEFAULT_SETTINGS, autoStart: false },
+  });
+});
+
+test("saves the context meter switch", () => {
+  assert.deepEqual(applySettingsEdit(DEFAULT_SETTINGS, { showMeter: false }), {
+    ok: true,
+    settings: { ...DEFAULT_SETTINGS, showMeter: false },
   });
 });

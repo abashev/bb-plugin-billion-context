@@ -46,6 +46,11 @@ of the bili dashboard's Overview page, read from `GET /__bili/overview` at the
 saved address by the plugin server. Details:
 [SPEC-overview-panel.md](SPEC-overview-panel.md).
 
+A context meter above the composer of a thread that goes through bili shows
+the context size of each request against bili's context limit, read from the
+session's history and bili's plugin status. Details:
+[SPEC-context-meter.md](SPEC-context-meter.md).
+
 ## Tech stack and project structure
 
 Target bb 0.52.0 with its matching `@get-bb/plugin-sdk`, TypeScript, React and the local `bili` CLI. The reference CLI version is 0.1.219. Use bb's settings section and native control styles.

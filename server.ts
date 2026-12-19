@@ -15,6 +15,8 @@ import {
 } from "./bili/codexEnv.ts";
 import type { BiliCerts } from "./bili/codexEnv.ts";
 import { BiliController } from "./bili/controller.ts";
+import { getJson } from "./bili/getJson.ts";
+import { barFromStatus, meterFromDetail } from "./bili/meter.ts";
 import { dashboardUrl, fetchOverview } from "./bili/overview.ts";
 import { probeAddress } from "./bili/probe.ts";
 import { BiliWatch } from "./bili/watch.ts";
@@ -37,6 +39,7 @@ const settingsSchema = z.object({
   port: z.number(),
   logLevel: logLevelSchema,
   autoStart: z.boolean(),
+  showMeter: z.boolean(),
 });
 
 const serverStateSchema = z.discriminatedUnion("status", [
@@ -99,6 +102,24 @@ const overviewSchema = z.object({
 });
 export type Overview = z.infer<typeof overviewSchema>;
 
+const meterBarSchema = z.object({
+  at: z.number(),
+  tokens: z.number(),
+  fold: z.boolean(),
+});
+const meterSchema = z.object({
+  limit: z.number(),
+  requests: z.number(),
+  bars: z.array(meterBarSchema),
+});
+const meterUpdateSchema = z.object({
+  limit: z.number(),
+  requests: z.number().nullable(),
+  bar: meterBarSchema.nullable(),
+});
+export type Meter = z.infer<typeof meterSchema>;
+export type MeterUpdate = z.infer<typeof meterUpdateSchema>;
+
 export const rpcContract = defineRpcContract({
   /** Current view without touching the network. */
   getState: { input: z.null(), output: viewSchema },
@@ -115,6 +136,7 @@ export const rpcContract = defineRpcContract({
       port: z.string().optional(),
       logLevel: logLevelSchema.optional(),
       autoStart: z.boolean().optional(),
+      showMeter: z.boolean().optional(),
     }),
     output: z.discriminatedUnion("ok", [
       z.object({ ok: z.literal(true), view: viewSchema }),
@@ -127,15 +149,34 @@ export const rpcContract = defineRpcContract({
   },
   /** Reads bili's overview statistics at the saved address; read-only. */
   getOverview: { input: z.null(), output: overviewSchema },
+  /**
+   * The thread's context meter from bili's session history; null when the
+   * meter is off, the thread has no bili session, or bili does not answer.
+   */
+  getMeter: {
+    input: z.object({ threadId: z.string() }),
+    output: meterSchema.nullable(),
+  },
+  /** The limit and a new bar when bili has a reading newer than `since`. */
+  getMeterUpdate: {
+    input: z.object({ threadId: z.string(), since: z.number().nullable() }),
+    output: meterUpdateSchema.nullable(),
+  },
 });
 
 /** Realtime channel the settings page listens on; carries no payload. */
 export const CHANGED_CHANNEL = "billion-context-changed";
+/** Realtime channel meters listen on to show or hide; carries no payload. */
+export const METER_CHANNEL = "billion-context-meter";
 
 const SETTINGS_KEY = "settings";
 const PUBLISH_INTERVAL_MS = 100;
 const ADDRESS_LOCKED = "Stop the server before changing the address.";
 const OVERVIEW_TIMEOUT_MS = 5000;
+const METER_HISTORY_TIMEOUT_MS = 5000;
+const METER_UPDATE_TIMEOUT_MS = 2000;
+
+const CONTEXT_USAGE_EVENT = "thread/contextWindowUsage/updated";
 
 const CODEX_PROVIDER = "codex";
 const CODEX_PROBE_TIMEOUT_MS = 1000;
@@ -247,6 +288,26 @@ export function createPlugin(options: PluginOptions) {
     // Saves run one at a time against the latest settings. The new value is
     // in effect before it is written, so a Start in between uses it.
     let saving: Promise<void> = Promise.resolve();
+    /**
+     * The bili session of a bb thread: the provider's thread id, which bb
+     * records on the thread's context usage events.
+     */
+    async function biliSession(threadId: string): Promise<string | null> {
+      try {
+        const [row] = await bb.sdk.threads.events.list({
+          threadId,
+          types: [CONTEXT_USAGE_EVENT],
+          order: "desc",
+          limit: 1,
+        });
+        return row?.type === CONTEXT_USAGE_EVENT
+          ? row.data.providerThreadId || null
+          : null;
+      } catch {
+        return null;
+      }
+    }
+
     async function save(edit: SettingsEdit) {
       const result = applySettingsEdit(settings, edit);
       if (!result.ok)
@@ -271,6 +332,8 @@ export function createPlugin(options: PluginOptions) {
         throw error;
       }
       publish.run();
+      if (next.showMeter !== previous.showMeter)
+        void bb.realtime.publish(METER_CHANNEL, null);
       const turnedOn = next.autoStart && !previous.autoStart;
       if (turnedOn || addressChanged) {
         // The watch starts bili at a free address; otherwise just check it.
@@ -299,6 +362,33 @@ export function createPlugin(options: PluginOptions) {
           dashboardUrl: dashboardUrl(host, port),
           result: await fetchOverview(host, port, OVERVIEW_TIMEOUT_MS),
         };
+      },
+      getMeter: async ({ threadId }) => {
+        const session = settings.showMeter ? await biliSession(threadId) : null;
+        if (session === null) return null;
+        const { host, port } = settings;
+        return meterFromDetail(
+          await getJson(
+            host,
+            port,
+            `/__bili/sessions/${encodeURIComponent(session)}/detail`,
+            METER_HISTORY_TIMEOUT_MS,
+          ),
+        );
+      },
+      getMeterUpdate: async ({ threadId, since }) => {
+        const session = settings.showMeter ? await biliSession(threadId) : null;
+        if (session === null) return null;
+        const { host, port } = settings;
+        return barFromStatus(
+          await getJson(
+            host,
+            port,
+            `/__bili/plugin/status?conversationId=${encodeURIComponent(session)}`,
+            METER_UPDATE_TIMEOUT_MS,
+          ),
+          since,
+        );
       },
       saveSettings: (edit) => {
         const result = saving.then(() => save(edit));

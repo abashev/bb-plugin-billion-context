@@ -16,6 +16,8 @@ export type Settings = {
   logLevel: LogLevel;
   /** Start bili when the plugin loads and whenever the address is free. */
   autoStart: boolean;
+  /** Show the context meter above the composer in threads. */
+  showMeter: boolean;
 };
 
 export type SettingsField = keyof Settings;
@@ -26,6 +28,7 @@ export type SettingsEdit = {
   port?: string;
   logLevel?: LogLevel;
   autoStart?: boolean;
+  showMeter?: boolean;
 };
 
 export type SettingsErrors = Partial<Record<SettingsField, string>>;
@@ -38,6 +41,7 @@ export const DEFAULT_SETTINGS: Settings = {
   port: 18787,
   logLevel: "info",
   autoStart: true,
+  showMeter: true,
 };
 
 const HOST_ERROR =
@@ -75,6 +79,7 @@ const storedSettingsSchema = z.object({
   port: portNumberSchema.catch(DEFAULT_SETTINGS.port),
   logLevel: logLevelSchema.catch(DEFAULT_SETTINGS.logLevel),
   autoStart: z.boolean().catch(DEFAULT_SETTINGS.autoStart),
+  showMeter: z.boolean().catch(DEFAULT_SETTINGS.showMeter),
 });
 
 /** Reads a stored value, falling back to defaults field by field. */
@@ -107,6 +112,7 @@ export function applySettingsEdit(
     else errors.logLevel = "Choose Info or Debug.";
   }
   if (edit.autoStart !== undefined) next.autoStart = edit.autoStart;
+  if (edit.showMeter !== undefined) next.showMeter = edit.showMeter;
 
   return Object.keys(errors).length > 0
     ? { ok: false, errors }

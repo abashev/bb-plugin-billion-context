@@ -59,6 +59,7 @@ Settings:
   hides debug lines; Debug passes `--debug`. A change applies on the next
   start.
 - **Start automatically** (default on) — see below.
+- **Show context meter** (default on) — see below.
 
 ### Automatic start
 
@@ -74,6 +75,24 @@ its reason; while starts keep failing, only the first failure is logged.
 **Stop** pauses automatic start until **Start** or a plugin reload, so a
 stopped server stays stopped. Unloading the plugin stops only the bili it
 started.
+
+### Context meter
+
+Above the composer of a thread whose agent goes through bili, a small
+transparent chart at the right edge, a quarter of the composer wide, shows the
+context size of each request in the thread, one bar per request, like the
+bili dashboard's Context trajectory. The dashed line on top is bili's context
+limit for the session, labelled on the left (`200k`); bars that follow a
+compression fold are red; older bars fade. Hovering shows the newest size
+against the limit (`107k / 200k`).
+
+The meter loads the thread's history once from
+`GET /__bili/sessions/<id>/detail` when the thread opens, then after each
+context update bb records for the thread reads
+`GET /__bili/plugin/status?conversationId=<id>` and adds the new bar. The bili
+session is the provider thread id bb records on the thread's context usage
+events. A thread bili does not know, a stopped bili, or **Show context meter**
+off shows no meter. See [SPEC-context-meter.md](SPEC-context-meter.md).
 
 ### Overview panel
 
@@ -132,9 +151,11 @@ Layout:
 
 - `server.ts` — plugin entry: settings storage and validation, RPC methods,
   realtime signal, cleanup on unload.
-- `app.tsx` — the settings section.
-- `bili/` — plain modules: settings parsing, health probe, log buffer, and the
-  process controller.
+- `app.tsx` — the settings section, the sidebar overview panel, and the
+  context meter above the composer.
+- `bili/` — plain modules: settings parsing, health probe, log buffer, the
+  process controller and watch, Codex environment, overview cards, and the
+  context meter data.
 - `components/ui/`, `lib/`, `hooks/` — vendored bb UI components
   (`npx shadcn add @bb/<name>`); not linted or formatted here.
 

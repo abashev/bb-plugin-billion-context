@@ -17,6 +17,9 @@ terminal, and see at a glance whether the proxy your agents talk to is up.
 - A **Billion Context** panel in the sidebar footer with the bili dashboard's
   headline numbers (sessions, savings, payback, cache hit rate, tokens and
   spend), refreshed every 30 seconds while it is open.
+- A context meter above the composer of threads that go through bili: one bar
+  per request against bili's context limit, folds in red, updated as the
+  thread runs. It can be switched off in settings.
 
 ## Before you start
 

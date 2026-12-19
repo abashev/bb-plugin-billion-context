@@ -21,8 +21,10 @@ import {
   UrlLink,
   definePluginApp,
   useBbNavigate,
+  useComposer,
   useRealtime,
   useRpc,
+  useSdk,
 } from "@get-bb/plugin-sdk/app";
 import type { ExperimentalSidebarFooterDisclosureProps } from "@get-bb/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
@@ -43,11 +45,20 @@ import {
   SettingsListMessage,
 } from "@/components/ui/settings-section";
 import { cn } from "@/lib/utils";
+import { extendMeter, formatLimit, missedRequests } from "./bili/meter.ts";
 import { OVERVIEW_CARDS } from "./bili/overview-cards.ts";
-import type { Overview, View, rpcContract } from "./server";
+import type { Meter, Overview, View, rpcContract } from "./server";
 
 /** Matches CHANGED_CHANNEL in server.ts. */
 const CHANGED_CHANNEL = "billion-context-changed";
+/** Matches METER_CHANNEL in server.ts. */
+const METER_CHANNEL = "billion-context-meter";
+/** Thread events after which bili may have a new context reading. */
+const METER_EVENTS: readonly string[] = [
+  "thread/contextWindowUsage/updated",
+  "thread/context/cleared",
+  "thread/compacted",
+];
 const POLL_INTERVAL_MS = 3000;
 const OVERVIEW_POLL_INTERVAL_MS = 30_000;
 const PLUGIN_NAME = "Billion Context";
@@ -73,6 +84,11 @@ export default definePluginApp((app) => {
     label: PLUGIN_NAME,
     icon: "billion-context/infinity",
     component: OverviewPanel,
+  });
+  app.composer.customize({
+    id: "context-meter",
+    scopes: ["thread"],
+    banners: [{ id: "context-meter", chrome: "bare", component: ContextMeter }],
   });
 });
 
@@ -142,10 +158,12 @@ function BiliSettings() {
     port?: string;
     logLevel?: LogLevel;
     autoStart?: boolean;
+    showMeter?: boolean;
   }): Promise<boolean> => {
-    // The switch cannot be invalid, so it has no error to show or clear.
+    // Switches cannot be invalid, so they have no error to show or clear.
     const fields = Object.keys(edit).filter(
-      (field): field is keyof FieldErrors => field !== "autoStart",
+      (field): field is keyof FieldErrors =>
+        field !== "autoStart" && field !== "showMeter",
     );
     let saved = false;
     await apply(async () => {
@@ -311,6 +329,17 @@ function BiliSettings() {
             />
           }
         />
+        <SettingsListItem
+          title="Show context meter"
+          description="Shows the context size of each request above the composer of threads that go through bili, against bili's context limit."
+          control={
+            <Switch
+              aria-label="Show context meter"
+              checked={settings.showMeter}
+              onCheckedChange={(showMeter: boolean) => void save({ showMeter })}
+            />
+          }
+        />
       </SettingsList>
 
       {/* Only output of a bili this plugin started; an external one has none. */}
@@ -337,6 +366,116 @@ const LOADING_CARDS: OverviewCards = OVERVIEW_CARDS.map(({ id, title }) => ({
 }));
 
 /** The sidebar-footer panel with bili's overview cards. */
+/** Height of the bar area; the dashed limit line is its top edge. */
+const METER_HEIGHT_PX = 26;
+
+/**
+ * Context size of each request in this thread against bili's limit, like the
+ * bili dashboard's Context trajectory. Loads the history once, then adds a bar
+ * after each context usage event of the thread. Renders nothing when the
+ * thread has no bili session or the meter is switched off.
+ */
+function ContextMeter() {
+  const { scope } = useComposer();
+  const threadId = scope.kind === "thread" ? scope.threadId : null;
+  const rpc = useRpc<typeof rpcContract>();
+  const sdk = useSdk();
+  const [meter, setMeter] = useState<Meter | null>(null);
+  const shown = useRef<Meter | null>(null);
+  const queue = useRef<Promise<void>>(Promise.resolve());
+
+  useEffect(() => {
+    if (threadId === null) return;
+    let active = true;
+    const show = (next: Meter | null) => {
+      if (!active) return;
+      shown.current = next;
+      setMeter(next);
+    };
+    // One call at a time, so an update always extends the bars it saw.
+    const enqueue = (step: () => Promise<void>) => {
+      queue.current = queue.current.then(step).catch(() => {});
+    };
+    const load = async () => show(await rpc.call("getMeter", { threadId }));
+    const update = async () => {
+      const before = shown.current;
+      if (before === null) return load();
+      const next = await rpc.call("getMeterUpdate", {
+        threadId,
+        since: before.bars.at(-1)?.at ?? null,
+      });
+      // bili did not answer this time; keep the bars until it does.
+      if (next === null) return;
+      if (missedRequests(before, next)) return load();
+      show(extendMeter(before, next));
+    };
+
+    show(null);
+    enqueue(load);
+    reloadMeter.current = () => enqueue(load);
+    const unsubscribe = sdk.subscribe({
+      event: "thread:changed",
+      threadId,
+      callback: (event) => {
+        const types = event.metadata?.eventTypes ?? [];
+        if (types.some((type) => METER_EVENTS.includes(type))) enqueue(update);
+      },
+    });
+    return () => {
+      active = false;
+      reloadMeter.current = () => {};
+      unsubscribe();
+    };
+  }, [rpc, sdk, threadId]);
+
+  const reloadMeter = useRef<() => void>(() => {});
+  useRealtime(METER_CHANNEL, () => reloadMeter.current());
+
+  if (meter === null) return null;
+  const limit = formatLimit(meter.limit);
+  const latest = meter.bars.at(-1);
+  const label = `${latest ? formatLimit(latest.tokens) : "0"} / ${limit}`;
+  const count = meter.bars.length;
+  return (
+    <div className="flex justify-end px-3 pt-1.5 pb-1">
+      <div
+        role="img"
+        aria-label={`Context ${label}`}
+        title={label}
+        className="flex w-1/4 min-w-28 items-start gap-1.5"
+      >
+        <span className="text-2xs -translate-y-1/2 leading-none text-muted-foreground tabular-nums">
+          {limit}
+        </span>
+        <div
+          className="relative flex-1 overflow-hidden border-t border-dashed border-muted-foreground/60"
+          style={{ height: METER_HEIGHT_PX }}
+        >
+          <div className="absolute inset-0 flex items-end justify-end gap-px">
+            {meter.bars.map((bar, index) => (
+              <div
+                key={bar.at}
+                className={cn(
+                  "w-[3px] shrink-0 rounded-t-[1px]",
+                  bar.fold ? "bg-destructive" : "bg-foreground",
+                )}
+                style={{
+                  height: `${Math.max(2, Math.min(100, (bar.tokens / meter.limit) * 100))}%`,
+                  // Newest in front, older ones fade; folds stay bright.
+                  opacity: bar.fold
+                    ? 0.9
+                    : Math.max(0.25, 0.85 - (count - 1 - index) * 0.015),
+                }}
+              />
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** True when bili counted other requests than the meter knows about. */
 function OverviewPanel({ dismiss }: ExperimentalSidebarFooterDisclosureProps) {
   const rpc = useRpc<typeof rpcContract>();
   const navigate = useBbNavigate();

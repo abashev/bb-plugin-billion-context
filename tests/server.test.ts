@@ -62,6 +62,7 @@ test("with automatic start off, loading and opening the page never start bili", 
       port: 18787,
       logLevel: "info",
       autoStart: false,
+      showMeter: true,
     });
     assert.equal(initial.server.state.status, "checking");
     assert.deepEqual(initial.server.logs, []);
@@ -127,6 +128,7 @@ test("settings survive a reload", async () => {
       port,
       logLevel: "debug",
       autoStart: false,
+      showMeter: true,
     });
     await next.harness.lifecycle.dispose();
   } finally {
@@ -146,7 +148,13 @@ test("saves sent together all apply, and a new address is checked without starti
       results.map((result) => result.ok),
       [true, true],
     );
-    const expected = { host: HOST, port, logLevel: "debug", autoStart: false };
+    const expected = {
+      host: HOST,
+      port,
+      logLevel: "debug",
+      autoStart: false,
+      showMeter: true,
+    };
     assert.deepEqual((await call("getState")).settings, expected);
 
     const checked = await waitFor(
