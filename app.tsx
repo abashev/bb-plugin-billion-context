@@ -142,7 +142,7 @@ function BiliSettings() {
     );
   }
 
-  const { settings, server } = view;
+  const { settings, server, codex } = view;
   const status = describeState(server.state);
   const levelPending =
     server.runLogLevel !== null && server.runLogLevel !== settings.logLevel;
@@ -172,6 +172,15 @@ function BiliSettings() {
                 Stop
               </Button>
             </div>
+          }
+        />
+        <SettingsListItem
+          leading={codex.routed ? <StatusLight tone="green" /> : undefined}
+          title="Codex"
+          description={
+            codex.certPath === null
+              ? codex.message
+              : `${codex.message} Certificate: ${codex.certPath}`
           }
         />
         {callError === null ? null : (
