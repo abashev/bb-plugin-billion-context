@@ -101,12 +101,12 @@ Use the Node.js test runner for automated tests in `tests/`. Cover every state i
 
 - **Always** validate settings on the server, pass CLI arguments separately, and check ownership before stopping a process.
 - **Ask first** before adding runtime dependencies or expanding host access beyond the local bb machine.
-- **Never** terminate an external process, expose credentials in the panel, or change global machine variables, certificates or provider configuration.
+- **Never** terminate an external process, expose credentials in the panel, or change global machine variables, certificates or provider configuration. Exception: the Codex provider process gets the bili proxy variables through bb's provider environment while a healthy bili answers ([SPEC-codex-env.md](SPEC-codex-env.md)); nothing is written to disk.
 
 ## Deferred
 
 - Automatic startup, restart policies and login services would change the manual lifecycle.
-- Codex and Claude environment injection, hooks and MCP setup belong to a separate integration.
+- Claude environment injection, `bili codex` extras (codex arguments, `CODEX_HOME` overlay), hooks and MCP setup belong to a separate integration. Codex environment injection is implemented by [SPEC-codex-env.md](SPEC-codex-env.md).
 - Installing or updating bili, managing multiple instances and browsing historical logs go beyond control of one local server.
 
 ## Open questions

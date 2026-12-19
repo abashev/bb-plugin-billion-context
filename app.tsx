@@ -166,7 +166,7 @@ function BiliSettings() {
     );
   }
 
-  const { settings, server } = view;
+  const { settings, server, codex } = view;
   const status = describeState(server.state);
   const levelPending =
     server.runLogLevel !== null && server.runLogLevel !== settings.logLevel;
@@ -174,8 +174,9 @@ function BiliSettings() {
   return (
     <div className="space-y-6">
       <p className="text-sm text-muted-foreground">
-        This runs only the bili proxy server. Your agents do not use it until
-        you set up each provider as described in the{" "}
+        This runs only the bili proxy server. New Codex threads use it on their
+        own; other agents do not use it until you set up each provider as
+        described in the{" "}
         <UrlLink
           href={PROVIDER_SETUP_URL}
           target="_blank"
@@ -208,6 +209,15 @@ function BiliSettings() {
                 Stop
               </Button>
             </div>
+          }
+        />
+        <SettingsListItem
+          leading={codex.routed ? <StatusLight tone="green" /> : undefined}
+          title="Codex"
+          description={
+            codex.certPath === null
+              ? codex.message
+              : `${codex.message} Certificate: ${codex.certPath}`
           }
         />
         {callError === null ? null : (

@@ -26,8 +26,10 @@ Then open **Settings → Installed plugins → Billion Context**.
 
 ## Using it
 
-The **Billion Context server** section runs only the bili proxy. Agents go
-through it once each provider is set up as described in the billion-context
+The **Billion Context server** section runs only the bili proxy. New Codex
+threads go through it on their own (see [Codex threads](#codex-threads));
+other agents go through it once each provider is set up as described in the
+billion-context
 [quickstart](https://github.com/ranxianglei/billion-context#quickstart); the
 section links there too.
 
@@ -70,6 +72,28 @@ full page. The panel never starts or stops bili.
 Host and port are locked while the plugin's bili runs. Start runs
 `bili start --host <host> --port <port> [--debug]`; Stop sends SIGTERM to that
 process only, then SIGKILL if it does not exit within 5 seconds.
+
+### Codex threads
+
+While a healthy bili answers on the saved address (started here or
+elsewhere), bb starts every new Codex provider process on this machine with:
+
+| Variable                | Value                            |
+| ----------------------- | -------------------------------- |
+| `HTTPS_PROXY`           | `http://<host>:<port>`           |
+| `SSL_CERT_FILE`         | `<bili data>/ca/combined-ca.pem` |
+| `NODE_EXTRA_CA_CERTS`   | `<bili data>/ca/root-ca.pem`     |
+| `BILLION_CONTEXT_PROXY` | `http://<host>:<port>`           |
+
+`<bili data>` is found the way `bili codex` finds it: the `build-info.json`
+next to the installed `bili` names its channel, and the channel names the
+folder under `$XDG_DATA_HOME` or `~/.local/share` (`billion-context` for the
+`main` channel). bili is looked up once, when the plugin loads; after
+reinstalling bili, reload the plugin. When bili is not running, its certificate is missing, or the
+thread runs on another machine, nothing is added and Codex starts as usual.
+The **Codex** row under Status shows which case applies; a running Codex keeps
+the environment it started with. Nothing is written to disk. See
+[SPEC-codex-env.md](SPEC-codex-env.md).
 
 ## Development
 

@@ -4,10 +4,18 @@
 // validated here, the settings page talks to the RPC methods below, and every
 // visible change publishes a realtime signal so open pages refetch the view.
 // Unloading the plugin stops the bili process it started.
+import { existsSync } from "node:fs";
 import { defineRpcContract, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
+import {
+  codexEnvEntries,
+  findExecutable,
+  locateBiliCerts,
+} from "./bili/codexEnv.ts";
+import type { BiliCerts } from "./bili/codexEnv.ts";
 import { BiliController } from "./bili/controller.ts";
 import { dashboardUrl, fetchOverview } from "./bili/overview.ts";
+import { probeAddress } from "./bili/probe.ts";
 import type { ControllerOptions, ServerSnapshot } from "./bili/controller.ts";
 import {
   LOG_LEVELS,
@@ -54,6 +62,11 @@ const viewSchema = z.object({
     runLogLevel: logLevelSchema.nullable(),
     logsAvailable: z.boolean(),
     logs: z.array(z.object({ id: z.number(), text: z.string() })),
+  }),
+  codex: z.object({
+    routed: z.boolean(),
+    message: z.string(),
+    certPath: z.string().nullable(),
   }),
 });
 export type View = z.infer<typeof viewSchema>;
@@ -120,8 +133,21 @@ const PUBLISH_INTERVAL_MS = 100;
 const ADDRESS_LOCKED = "Stop the server before changing the address.";
 const OVERVIEW_TIMEOUT_MS = 5000;
 
+const CODEX_PROVIDER = "codex";
+const CODEX_PROBE_TIMEOUT_MS = 1000;
+
 export type PluginOptions = Pick<ControllerOptions, "command" | "commandArgs"> &
-  Partial<Omit<ControllerOptions, "command" | "commandArgs" | "onChange">>;
+  Partial<Omit<ControllerOptions, "command" | "commandArgs" | "onChange">> & {
+    /** bili whose certificates Codex gets; defaults to `command` on PATH. */
+    biliExecutable?: string;
+  };
+
+/** Whether Codex gets the bili variables, and why not when it does not. */
+type CodexRoute =
+  | { routed: true; origin: string; certs: BiliCerts }
+  | { routed: false; reason: string; certs: BiliCerts | null };
+
+type Address = Pick<Settings, "host" | "port">;
 
 /** Builds the plugin factory; tests pass a fake bili executable. */
 export function createPlugin(options: PluginOptions) {
@@ -131,15 +157,80 @@ export function createPlugin(options: PluginOptions) {
       () => bb.realtime.publish(CHANGED_CHANNEL, null),
       PUBLISH_INTERVAL_MS,
     );
+    const env = options.env ?? process.env;
+    const probe = options.probe ?? probeAddress;
+
+    // bili is looked up once, at load: the server starts from this path and
+    // the certificates come from the same install. A reinstall takes effect
+    // when the plugin reloads.
+    const resolvedCommand = findExecutable(options.command, env);
+    const biliExecutable = options.biliExecutable ?? resolvedCommand;
+    const certs =
+      biliExecutable === null ? null : locateBiliCerts(biliExecutable, env);
+
     const controller = new BiliController({
       ...options,
+      command: resolvedCommand ?? options.command,
       onChange: publish.run,
     });
 
-    const view = (server: ServerSnapshot = controller.snapshot()): View => ({
-      settings,
-      server,
+    // The certificate can appear after load (bili creates it on first run),
+    // so its presence is checked every time.
+    const routeFor = (healthy: boolean, address: Address): CodexRoute => {
+      if (!healthy)
+        return { routed: false, reason: "bili is not running", certs };
+      if (certs === null)
+        return { routed: false, reason: "bili is not on PATH", certs };
+      if (!existsSync(certs.combinedCa))
+        return {
+          routed: false,
+          reason: `no certificate at ${certs.combinedCa}`,
+          certs,
+        };
+      return {
+        routed: true,
+        origin: proxyOrigin(address.host, address.port),
+        certs,
+      };
+    };
+
+    const localHostId = memoizeUntilSuccess(async () => {
+      const config = await bb.sdk.system.config();
+      return config.primaryHostId;
     });
+
+    /**
+     * Asks the address itself, so an externally started bili counts too.
+     * Null for another machine: bili runs only on the bb server's own one.
+     */
+    const codexRoute = async (hostId: string): Promise<CodexRoute | null> => {
+      const local = await localHostId().catch(() => null);
+      if (local === null || local !== hostId) return null;
+      // Probe and origin use the same address even if settings change
+      // while the probe is in flight.
+      const address = { host: settings.host, port: settings.port };
+      const result = await probe(
+        address.host,
+        address.port,
+        options.probeTimeoutMs ?? CODEX_PROBE_TIMEOUT_MS,
+      );
+      return routeFor(result.kind === "healthy", address);
+    };
+
+    const view = (server: ServerSnapshot = controller.snapshot()): View => {
+      const route = routeFor(server.state.status === "running", settings);
+      return {
+        settings,
+        server,
+        codex: {
+          routed: route.routed,
+          message: route.routed
+            ? `New Codex threads go through bili at ${route.origin}.`
+            : `Codex is not routed through bili: ${route.reason}.`,
+          certPath: route.certs?.combinedCa ?? null,
+        },
+      };
+    };
 
     // Saves run one at a time against the latest settings. The new value is
     // in effect before it is written, so a Start in between uses it.
@@ -200,6 +291,28 @@ export function createPlugin(options: PluginOptions) {
       },
     });
 
+    bb.providers.experimental_contributeEnv(CODEX_PROVIDER, async (context) => {
+      const route = await codexRoute(context.hostId);
+      return route?.routed ? codexEnvEntries(route.origin, route.certs) : [];
+    });
+
+    bb.providers.experimental_contributeEnvHealth(
+      CODEX_PROVIDER,
+      async (context) => {
+        const route = await codexRoute(context.hostId);
+        if (route === null) return null;
+        return route.routed
+          ? {
+              label: "billion-context",
+              statusMessage: `Codex \u2192 bili at ${route.origin}`,
+            }
+          : {
+              label: "billion-context",
+              statusMessage: `Not routed through bili: ${route.reason}`,
+            };
+      },
+    );
+
     bb.onDispose(async () => {
       publish.cancel();
       await controller.dispose();
@@ -210,6 +323,22 @@ export function createPlugin(options: PluginOptions) {
 }
 
 export default createPlugin({ command: "bili" });
+
+/** Calls `fn` once and reuses its result; a failure is retried next call. */
+function memoizeUntilSuccess<T>(fn: () => Promise<T>): () => Promise<T> {
+  let cached: Promise<T> | null = null;
+  return () => {
+    cached ??= fn().catch((error: unknown) => {
+      cached = null;
+      throw error;
+    });
+    return cached;
+  };
+}
+
+function proxyOrigin(host: string, port: number): string {
+  return `http://${host.includes(":") ? `[${host}]` : host}:${port}`;
+}
 
 function describe(settings: Settings): string {
   return `${settings.host}:${settings.port}`;
