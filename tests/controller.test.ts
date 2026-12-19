@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { BiliController, ServerSnapshot } from "../bili/controller.ts";
 import { probeAddress } from "../bili/probe.ts";
+import type { ProbeResult } from "../bili/probe.ts";
 import {
   HOST,
   close,
   createFakeController,
   freePort,
+  healthPid,
   isSettled,
   listenExternalBili,
   listenSilentTcp,
@@ -225,6 +227,10 @@ test("an unexpected exit is logged, explained, and not restarted", async () => {
     assert.ok(lines.some((line) => line.includes("fatal: crashed")));
     assert.ok(lines.some((line) => line.includes("exited with code 3")));
     assert.equal(startedProcesses(snapshot), 1);
+
+    const elsewhere = await controller.refresh(settingsFor(await freePort()));
+    assert.deepEqual(elsewhere.state, { status: "stopped" });
+    assert.equal(elsewhere.message, null);
   });
 });
 
@@ -376,3 +382,131 @@ test("disposing stops the plugin-owned bili and releases the port", async () => 
 function lastLine(snapshot: ServerSnapshot, suffix: string): string {
   return logText(snapshot).find((line) => line.endsWith(`] ${suffix}`)) ?? "";
 }
+
+test("a different instance answering on the owned address is unhealthy", async () => {
+  const port = await freePort();
+  const controller = createFakeController({ FAKE_BILI_NEW_ID_MS: "300" });
+  await withController(controller, async () => {
+    const started = await controller.start(settingsFor(port));
+    assert.equal(started.state.status, "running");
+
+    const snapshot = await waitFor(
+      () => controller.refresh(settingsFor(port)),
+      (value) => value.state.status === "unhealthy",
+    );
+    assert.equal(
+      snapshot.message,
+      "A different bili instance answers on this address.",
+    );
+    assertControls(snapshot, { canStart: false, canStop: true });
+    assert.equal(snapshot.addressLocked, true);
+  });
+});
+
+test("a bili that passes health only after the startup deadline is adopted", async () => {
+  const port = await freePort();
+  const controller = createFakeController(
+    { FAKE_BILI_HEALTHY_AFTER_MS: "800" },
+    { startupTimeoutMs: 300 },
+  );
+  await withController(controller, async () => {
+    const started = await controller.start(settingsFor(port));
+    assert.deepEqual(started.state, { status: "unhealthy" });
+
+    const snapshot = await waitFor(
+      () => controller.refresh(settingsFor(port)),
+      (value) => value.state.status === "running",
+    );
+    assert.equal(
+      snapshot.state.status === "running" && snapshot.state.owner,
+      "plugin",
+    );
+    assert.equal(snapshot.message, null);
+    assertControls(snapshot, { canStart: false, canStop: true });
+  });
+});
+
+test("a check that finishes after Start cannot overwrite the newer state", async () => {
+  const port = await freePort();
+  let releaseFirst: (result: ProbeResult) => void = () => {};
+  let calls = 0;
+  const controller = createFakeController(
+    {},
+    {
+      probe: (host, probePort, timeoutMs) => {
+        calls += 1;
+        if (calls > 1) return probeAddress(host, probePort, timeoutMs);
+        return new Promise((resolve) => {
+          releaseFirst = resolve;
+        });
+      },
+    },
+  );
+  await withController(controller, async () => {
+    const slowCheck = controller.refresh(settingsFor(port));
+    const started = await controller.start(settingsFor(port));
+    assert.equal(started.state.status, "running");
+
+    releaseFirst({ kind: "free" });
+    await slowCheck;
+    assert.equal(controller.snapshot().state.status, "running");
+  });
+});
+
+test("bili's self-restart replacement is external and its output stays out", async () => {
+  const port = await freePort();
+  const controller = createFakeController({ FAKE_BILI_HANDOVER_MS: "300" });
+  let replacementPid: number | null = null;
+  try {
+    await withController(controller, async () => {
+      const started = await controller.start(settingsFor(port));
+      assert.equal(started.state.status, "running");
+
+      const external = await waitFor(
+        () => controller.refresh(settingsFor(port)),
+        (value) =>
+          value.state.status === "running" && value.state.owner === "external",
+      );
+      replacementPid = await healthPid(port);
+      assertControls(external, { canStart: false, canStop: false });
+      assert.equal(external.addressLocked, false);
+      assert.equal(external.logsAvailable, false);
+      assert.equal(external.message, null);
+
+      // Let the replacement write for a while before it goes away.
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      process.kill(replacementPid);
+      const stopped = await waitFor(
+        () => controller.refresh(settingsFor(port)),
+        (value) => value.state.status === "stopped",
+      );
+      const lines = logText(stopped);
+      assert.ok(lines.some((line) => line.includes("restarting")));
+      assert.ok(lines.at(-1)?.endsWith("[plugin] Process exited with code 0."));
+      assert.ok(!lines.some((line) => line.includes("replacement tick")));
+    });
+  } finally {
+    if (replacementPid !== null) {
+      try {
+        process.kill(replacementPid);
+      } catch {
+        // Already gone.
+      }
+    }
+  }
+});
+
+test("unloading during startup stops the new process", async () => {
+  const port = await freePort();
+  const controller = createFakeController({
+    FAKE_BILI_HEALTHY_AFTER_MS: "5000",
+  });
+  const starting = controller.start(settingsFor(port));
+  await waitFor(
+    () => probeAddress(HOST, port, 500),
+    (result) => result.kind !== "free",
+  );
+  await controller.dispose();
+  await starting;
+  assert.deepEqual(await probeAddress(HOST, port, 500), { kind: "free" });
+});

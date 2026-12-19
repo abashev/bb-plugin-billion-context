@@ -67,6 +67,10 @@ type OwnedChild = {
 
 const KILL_WAIT_MS = 2000;
 const DISPOSE_STOP_TIMEOUT_MS = 3000;
+// How long output may still arrive after the process exits. A process that
+// inherited the pipes (bili's self-restart replacement) keeps them open, so
+// "close" may never come; its output is not ours to show.
+const OUTPUT_GRACE_MS = 100;
 
 export class BiliController {
   readonly #command: string;
@@ -84,6 +88,11 @@ export class BiliController {
   #child: OwnedChild | null = null;
   #checkedAddress: string | null = null;
   #probes = new Map<string, Promise<ProbeResult>>();
+  // Bumped whenever the process changes hands, so slower probes started
+  // earlier cannot overwrite what is known now.
+  #generation = 0;
+  // The process whose output the log buffer shows.
+  #logSource: OwnedChild | null = null;
   #probeReason: string | null = null;
   #failure: string | null = null;
   #notice: string | null = null;
@@ -138,10 +147,12 @@ export class BiliController {
       this.#notice = null;
       this.#setState({ status: "checking" });
     }
+    const generation = this.#generation;
     const result = await this.#probe(target);
     if (
       this.#disposed ||
       this.#operation !== null ||
+      generation !== this.#generation ||
       key !== this.#checkedAddress
     ) {
       return this.snapshot();
@@ -157,6 +168,7 @@ export class BiliController {
     }
     const address: Address = { host: settings.host, port: settings.port };
     this.#operation = "starting";
+    this.#newGeneration();
     this.#checkedAddress = addressKey(address);
     this.#failure = null;
     this.#notice = null;
@@ -183,6 +195,7 @@ export class BiliController {
       return this.snapshot();
     }
     this.#operation = "stopping";
+    this.#newGeneration();
     this.#notice = null;
     this.#changed();
     try {
@@ -279,6 +292,7 @@ export class BiliController {
     this.#probeReason = result.kind === "occupied" ? result.reason : null;
     if (result.kind === "healthy") {
       this.#failure = null;
+      this.#notice = null;
       this.#setState({
         status: "running",
         owner: "external",
@@ -336,6 +350,7 @@ export class BiliController {
       markExited,
     };
     this.#child = child;
+    this.#logSource = child;
 
     const pipe = (stream: Readable | null) => {
       if (stream === null) return;
@@ -351,10 +366,10 @@ export class BiliController {
 
     proc.once("spawn", () => this.#event(`Process started (pid ${proc.pid}).`));
     proc.on("error", (error: NodeJS.ErrnoException) => {
-      if (proc.pid === undefined) this.#onClosed(child, null, null, error);
+      if (proc.pid === undefined) this.#onExit(child, null, null, error);
       else this.#event(`Process error: ${error.message}`);
     });
-    proc.once("close", (code, signal) => this.#onClosed(child, code, signal));
+    proc.once("exit", (code, signal) => this.#onExit(child, code, signal));
     return child;
   }
 
@@ -392,7 +407,7 @@ export class BiliController {
     await exitsWithin(child, KILL_WAIT_MS);
   }
 
-  #onClosed(
+  #onExit(
     child: OwnedChild,
     code: number | null,
     signal: NodeJS.Signals | null,
@@ -401,7 +416,7 @@ export class BiliController {
     if (child.closed) return;
     child.closed = true;
     if (this.#child === child) this.#child = null;
-    child.markExited();
+    this.#newGeneration();
 
     const how =
       error !== undefined
@@ -409,7 +424,13 @@ export class BiliController {
         : signal !== null
           ? `exited on signal ${signal}`
           : `exited with code ${code}`;
-    this.#event(`Process ${how}.`);
+    void closesWithin(child.process, OUTPUT_GRACE_MS).then(() => {
+      if (this.#logSource === child) {
+        this.#event(`Process ${how}.`);
+        this.#logSource = null;
+      }
+      child.markExited();
+    });
     if (this.#disposed) return;
 
     if (this.#operation === "starting") {
@@ -427,6 +448,7 @@ export class BiliController {
   }
 
   #output(child: OwnedChild, lines: string[]): void {
+    if (this.#logSource !== child) return;
     let appended = false;
     for (const line of lines) {
       if (child.logLevel === "info" && isDebugLine(line)) continue;
@@ -445,14 +467,22 @@ export class BiliController {
     const key = addressKey(address);
     let pending = this.#probes.get(key);
     if (pending === undefined) {
-      pending = this.#probeAddress(
+      const probe = this.#probeAddress(
         address.host,
         address.port,
         this.#probeTimeoutMs,
-      ).finally(() => this.#probes.delete(key));
-      this.#probes.set(key, pending);
+      ).finally(() => {
+        if (this.#probes.get(key) === probe) this.#probes.delete(key);
+      });
+      pending = probe;
+      this.#probes.set(key, probe);
     }
     return pending;
+  }
+
+  #newGeneration(): void {
+    this.#generation += 1;
+    this.#probes.clear();
   }
 
   #setState(state: ServerState): void {
@@ -468,6 +498,17 @@ export class BiliController {
 
 function addressKey(address: Address): string {
   return `${address.host}:${address.port}`;
+}
+
+/** Resolves when the process has closed its output, or after `ms`. */
+function closesWithin(proc: ChildProcess, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    proc.once("close", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
 }
 
 /** Resolves true when the child exits within `ms`, false otherwise. */

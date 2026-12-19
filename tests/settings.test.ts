@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { hostname } from "node:os";
 import { test } from "node:test";
 import {
   DEFAULT_SETTINGS,
@@ -23,10 +24,22 @@ test("keeps valid stored fields and replaces broken ones", () => {
   assert.deepEqual(parseStoredSettings("garbage"), DEFAULT_SETTINGS);
 });
 
-test("accepts host names and IP addresses", () => {
-  for (const host of ["127.0.0.1", "localhost", "my-box.local", "::1"]) {
+test("accepts addresses of this machine", () => {
+  const hosts = ["127.0.0.1", "127.0.0.2", "localhost", "::1", "0.0.0.0"];
+  for (const host of [...hosts, hostname()]) {
     const result = applySettingsEdit(DEFAULT_SETTINGS, { host });
     assert.equal(result.ok, true, host);
+  }
+});
+
+test("rejects addresses of other machines", () => {
+  for (const host of ["example.com", "8.8.8.8", "192.0.2.10"]) {
+    assert.deepEqual(applySettingsEdit(DEFAULT_SETTINGS, { host }), {
+      ok: false,
+      errors: {
+        host: "Enter an address of this machine, such as 127.0.0.1 or localhost.",
+      },
+    });
   }
 });
 

@@ -101,6 +101,8 @@ function BiliSettings() {
   }, [refresh]);
 
   const act = async (method: "start" | "stop") => {
+    // Starting locks the address, so rejected address drafts are dropped.
+    if (method === "start") setErrors(({ logLevel }) => ({ logLevel }));
     setBusy(true);
     try {
       await apply(() => rpc.call(method, null));
@@ -191,6 +193,7 @@ function BiliSettings() {
           error={errors.host}
           control={
             <TextField
+              key={String(server.addressLocked)}
               label="Host"
               saved={settings.host}
               disabled={server.addressLocked}
@@ -206,6 +209,7 @@ function BiliSettings() {
           error={errors.port}
           control={
             <TextField
+              key={String(server.addressLocked)}
               label="Port"
               saved={String(settings.port)}
               disabled={server.addressLocked}

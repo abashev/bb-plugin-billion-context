@@ -4,6 +4,7 @@
 // the server; an invalid value is reported next to its field and the last
 // valid value stays saved.
 import { isIP } from "node:net";
+import { hostname, networkInterfaces } from "node:os";
 import { z } from "zod";
 
 export const LOG_LEVELS = ["info", "debug"] as const;
@@ -48,6 +49,12 @@ const hostSchema = z
   .min(1, "Enter a host.")
   .refine((value) => isIP(value) !== 0 || HOSTNAME.test(value), HOST_ERROR);
 
+// bili binds to this address, so it has to belong to this machine.
+const localHostSchema = hostSchema.refine(
+  isLocalHost,
+  "Enter an address of this machine, such as 127.0.0.1 or localhost.",
+);
+
 const portNumberSchema = z.number().int().min(1).max(65535);
 
 const portTextSchema = z
@@ -80,7 +87,7 @@ export function applySettingsEdit(
   const errors: SettingsErrors = {};
 
   if (edit.host !== undefined) {
-    const host = hostSchema.safeParse(edit.host);
+    const host = localHostSchema.safeParse(edit.host);
     if (host.success) next.host = host.data;
     else errors.host = host.error.issues[0]?.message ?? HOST_ERROR;
   }
@@ -98,4 +105,14 @@ export function applySettingsEdit(
   return Object.keys(errors).length > 0
     ? { ok: false, errors }
     : { ok: true, settings: next };
+}
+
+function isLocalHost(host: string): boolean {
+  const name = host.toLowerCase();
+  if (name === "localhost" || name === hostname().toLowerCase()) return true;
+  if (isIP(name) === 4 && name.startsWith("127.")) return true;
+  if (["0.0.0.0", "::", "::1"].includes(name)) return true;
+  return Object.values(networkInterfaces()).some((addresses) =>
+    addresses?.some((entry) => entry.address.toLowerCase() === name),
+  );
 }

@@ -13,7 +13,11 @@ import {
   applySettingsEdit,
   parseStoredSettings,
 } from "./bili/settings.ts";
-import type { Settings, SettingsErrors } from "./bili/settings.ts";
+import type {
+  Settings,
+  SettingsEdit,
+  SettingsErrors,
+} from "./bili/settings.ts";
 
 const logLevelSchema = z.enum(LOG_LEVELS);
 
@@ -114,6 +118,37 @@ export function createPlugin(options: PluginOptions) {
       server,
     });
 
+    // Saves run one at a time against the latest settings. The new value is
+    // in effect before it is written, so a Start in between uses it.
+    let saving: Promise<void> = Promise.resolve();
+    async function save(edit: SettingsEdit) {
+      const result = applySettingsEdit(settings, edit);
+      if (!result.ok)
+        return { ok: false as const, errors: result.errors, view: view() };
+
+      const previous = settings;
+      const next = result.settings;
+      const addressChanged =
+        next.host !== previous.host || next.port !== previous.port;
+      if (addressChanged && controller.snapshot().addressLocked) {
+        const errors: SettingsErrors = {};
+        if (next.host !== previous.host) errors.host = ADDRESS_LOCKED;
+        if (next.port !== previous.port) errors.port = ADDRESS_LOCKED;
+        return { ok: false as const, errors, view: view() };
+      }
+
+      settings = next;
+      try {
+        await bb.storage.kv.set(SETTINGS_KEY, next);
+      } catch (error) {
+        settings = previous;
+        throw error;
+      }
+      publish.run();
+      if (addressChanged) void controller.refresh(settings);
+      return { ok: true as const, view: view() };
+    }
+
     bb.rpc.register(rpcContract, {
       getState: () => view(),
       refresh: async () => view(await controller.refresh(settings)),
@@ -125,26 +160,13 @@ export function createPlugin(options: PluginOptions) {
         void controller.stop();
         return view();
       },
-      saveSettings: async (edit) => {
-        const result = applySettingsEdit(settings, edit);
-        if (!result.ok)
-          return { ok: false as const, errors: result.errors, view: view() };
-
-        const next = result.settings;
-        const addressChanged =
-          next.host !== settings.host || next.port !== settings.port;
-        if (addressChanged && controller.snapshot().addressLocked) {
-          const errors: SettingsErrors = {};
-          if (next.host !== settings.host) errors.host = ADDRESS_LOCKED;
-          if (next.port !== settings.port) errors.port = ADDRESS_LOCKED;
-          return { ok: false as const, errors, view: view() };
-        }
-
-        await bb.storage.kv.set(SETTINGS_KEY, next);
-        settings = next;
-        publish.run();
-        if (addressChanged) void controller.refresh(settings);
-        return { ok: true as const, view: view() };
+      saveSettings: (edit) => {
+        const result = saving.then(() => save(edit));
+        saving = result.then(
+          () => {},
+          () => {},
+        );
+        return result;
       },
     });
 

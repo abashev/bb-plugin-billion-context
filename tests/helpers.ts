@@ -1,6 +1,6 @@
 // Shared test helpers: free loopback ports, stand-in listeners, polling, and
 // a controller wired to the fake bili in tests/fixtures/fake-bili.ts.
-import { createServer as createHttpServer } from "node:http";
+import { createServer as createHttpServer, get } from "node:http";
 import { createServer as createTcpServer } from "node:net";
 import type { AddressInfo, Server } from "node:net";
 import { fileURLToPath } from "node:url";
@@ -79,6 +79,18 @@ export async function waitFor<T>(
     }
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
+}
+
+/** Reads the pid from a fake bili's health response. */
+export function healthPid(port: number): Promise<number> {
+  return new Promise((resolve, reject) => {
+    get({ host: HOST, port, path: "/__bili/health", agent: false }, (res) => {
+      let body = "";
+      res.setEncoding("utf8");
+      res.on("data", (chunk: string) => (body += chunk));
+      res.on("end", () => resolve((JSON.parse(body) as { pid: number }).pid));
+    }).on("error", reject);
+  });
 }
 
 export function settingsFor(

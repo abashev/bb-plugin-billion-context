@@ -116,6 +116,40 @@ test("settings survive a reload", async () => {
   }
 });
 
+test("saves sent together all apply, and a new address is checked without starting", async () => {
+  const port = await freePort();
+  const { factory, harness, call } = await loadPlugin();
+  try {
+    const results = await Promise.all([
+      call<SaveResult>("saveSettings", { port: String(port) }),
+      call<SaveResult>("saveSettings", { logLevel: "debug" }),
+    ]);
+    assert.deepEqual(
+      results.map((result) => result.ok),
+      [true, true],
+    );
+    const expected = { host: HOST, port, logLevel: "debug" };
+    assert.deepEqual((await call("getState")).settings, expected);
+
+    const checked = await waitFor(
+      () => call("getState"),
+      (view) => view.server.state.status === "stopped",
+    );
+    assert.equal(checked.server.canStart, true);
+    assert.deepEqual(checked.server.logs, []);
+
+    const next = await harness.lifecycle.reload(factory);
+    const reloaded = (await next.harness.behavior.callRpc(
+      "getState",
+      null,
+    )) as View;
+    assert.deepEqual(reloaded.settings, expected);
+    await next.harness.lifecycle.dispose();
+  } finally {
+    await harness.lifecycle.dispose();
+  }
+});
+
 test("start publishes progress, then the address locks while bili runs", async () => {
   const port = await freePort();
   const { harness, call } = await loadPlugin();

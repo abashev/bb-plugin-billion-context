@@ -69,7 +69,7 @@ watches a local billion-context (`bili`) proxy from its settings page.
 All tasks are done for 0.1.0. Verification on 2026-12-19 with bb 0.52.0 and
 bili 0.1.219:
 
-- `npm run typecheck`, `npm run lint`, and `npm test` (41 tests) pass;
+- `npm run typecheck`, `npm run lint`, and `npm test` (48 tests) pass;
   `bb plugin build .` succeeds; `bb plugin publish --check --offline` reports
   ready, pending only the release tag.
 - In bb, through `bb plugin rpc call`: a live bili on the default port shows
@@ -81,6 +81,20 @@ bili 0.1.219:
   plugin stops its own bili and leaves the external one running.
 - Real bili prints debug lines only while it proxies traffic, so an idle
   Debug run shows none; the tests cover the filtering with a fake bili.
+
+Review follow-up (same day):
+
+- Ownership ends when the process exits, not when its output closes. bili's
+  self-restart hands the port to a replacement that inherits the plugin's
+  pipes; that replacement now reads as Running (external) and its output stays
+  out of the logs, instead of leaving an unstoppable Unhealthy state.
+- A check started before Start or Stop can no longer overwrite the newer
+  state.
+- Saves run one at a time and take effect before they are written, so saves
+  sent together all apply and a Start in between uses the new address.
+- The host must be an address of this machine.
+- Starting clears rejected address drafts in the page.
+- Mutation runs confirm the tests catch each of these.
 
 ## Out of scope
 
