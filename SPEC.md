@@ -51,6 +51,11 @@ the context size of each request against bili's context limit, read from the
 session's history and bili's plugin status. Details:
 [SPEC-context-meter.md](SPEC-context-meter.md).
 
+After a thread's first answer the plugin adds a model missing from bili's
+config file with the default size set for its provider (Codex, Claude Code)
+and reloads bili; the settings page edits that file.
+Details: [SPEC-context-size.md](SPEC-context-size.md).
+
 ## Tech stack and project structure
 
 Target bb 0.52.0 with its matching `@get-bb/plugin-sdk`, TypeScript, React and the local `bili` CLI. The reference CLI version is 0.1.219. Use bb's settings section and native control styles.
@@ -106,7 +111,7 @@ Use the Node.js test runner for automated tests in `tests/`. Cover every state i
 
 - **Always** validate settings on the server, pass CLI arguments separately, and check ownership before stopping a process.
 - **Ask first** before adding runtime dependencies or expanding host access beyond the local bb machine.
-- **Never** terminate an external process, expose credentials in the panel, or change global machine variables, certificates or provider configuration. Exception: the Codex provider process gets the bili proxy variables through bb's provider environment while a healthy bili answers ([SPEC-codex-env.md](SPEC-codex-env.md)); nothing is written to disk.
+- **Never** terminate an external process, expose credentials in the panel, or change global machine variables, certificates or provider configuration. Exception: the Codex provider process gets the bili proxy variables through bb's provider environment while a healthy bili answers ([SPEC-codex-env.md](SPEC-codex-env.md)); nothing is written to disk. Second exception: bili's own config file gets per-model context sizes, automatically or from the settings editor ([SPEC-context-size.md](SPEC-context-size.md)).
 
 ## Deferred
 

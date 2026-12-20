@@ -7,13 +7,15 @@ import {
   parseStoredSettings,
 } from "../bili/settings.ts";
 
-test("defaults to 127.0.0.1:18787 with Info logging, automatic start and the meter", () => {
+test("defaults to 127.0.0.1:18787 with Info logging, automatic start, the meter and default context sizes", () => {
   assert.deepEqual(DEFAULT_SETTINGS, {
     host: "127.0.0.1",
     port: 18787,
     logLevel: "info",
     autoStart: true,
     showMeter: true,
+    codexContextSize: 230,
+    claudeContextSize: 400,
   });
   assert.deepEqual(parseStoredSettings(undefined), DEFAULT_SETTINGS);
 });
@@ -26,6 +28,8 @@ test("keeps valid stored fields and replaces broken ones", () => {
       logLevel: "debug",
       autoStart: false,
       showMeter: false,
+      codexContextSize: 0,
+      claudeContextSize: null,
     }),
     {
       host: "localhost",
@@ -33,6 +37,8 @@ test("keeps valid stored fields and replaces broken ones", () => {
       logLevel: "debug",
       autoStart: false,
       showMeter: false,
+      codexContextSize: 230,
+      claudeContextSize: null,
     },
   );
   // Settings saved before automatic start existed turn it on.
@@ -45,6 +51,8 @@ test("keeps valid stored fields and replaces broken ones", () => {
   // Settings saved before the meter existed show it.
   assert.equal(parseStoredSettings({ autoStart: false }).showMeter, true);
   assert.equal(parseStoredSettings({ showMeter: "no" }).showMeter, true);
+  // Settings saved before default context sizes existed get the defaults.
+  assert.equal(parseStoredSettings({ showMeter: false }).codexContextSize, 230);
   assert.deepEqual(parseStoredSettings("garbage"), DEFAULT_SETTINGS);
 });
 
@@ -134,4 +142,35 @@ test("saves the context meter switch", () => {
     ok: true,
     settings: { ...DEFAULT_SETTINGS, showMeter: false },
   });
+});
+
+test("saves default context sizes in thousands; empty clears one", () => {
+  assert.deepEqual(
+    applySettingsEdit(DEFAULT_SETTINGS, {
+      codexContextSize: " 258 ",
+      claudeContextSize: "",
+    }),
+    {
+      ok: true,
+      settings: {
+        ...DEFAULT_SETTINGS,
+        codexContextSize: 258,
+        claudeContextSize: null,
+      },
+    },
+  );
+});
+
+test("rejects context sizes that are not whole thousands from 1 to 100000", () => {
+  for (const bad of ["0", "100001", "1.5", "-3", "200k", "abc"]) {
+    const result = applySettingsEdit(DEFAULT_SETTINGS, {
+      claudeContextSize: bad,
+    });
+    assert.equal(result.ok, false, bad);
+    assert.ok(!result.ok && result.errors.claudeContextSize, bad);
+  }
+  assert.equal(
+    applySettingsEdit(DEFAULT_SETTINGS, { codexContextSize: "100000" }).ok,
+    true,
+  );
 });

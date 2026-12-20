@@ -2,8 +2,9 @@
 //
 // One settings section on the plugin's page in Settings → Installed plugins:
 // server status with Start and Stop, the address and logging level, and the
-// live output of the bili process the plugin started, and the automatic start
-// switch. All decisions live in
+// live output of the bili process the plugin started, the automatic start and
+// meter switches, default context sizes for new models, and an editor for
+// bili's config file. All decisions live in
 // server.ts; this page renders the view it returns and refetches it on every
 // realtime signal and periodically while the page is visible.
 //
@@ -45,14 +46,17 @@ import {
   SettingsListMessage,
 } from "@/components/ui/settings-section";
 import { cn } from "@/lib/utils";
+import { checkConfigText, insertExample } from "./bili/biliConfig.ts";
 import { extendMeter, formatLimit, missedRequests } from "./bili/meter.ts";
 import { OVERVIEW_CARDS } from "./bili/overview-cards.ts";
-import type { Meter, Overview, View, rpcContract } from "./server";
+import type { BiliConfig, Meter, Overview, View, rpcContract } from "./server";
 
 /** Matches CHANGED_CHANNEL in server.ts. */
 const CHANGED_CHANNEL = "billion-context-changed";
 /** Matches METER_CHANNEL in server.ts. */
 const METER_CHANNEL = "billion-context-meter";
+/** Same name as CONFIG_CHANNEL in server.ts: the plugin added a model. */
+const CONFIG_CHANNEL = "billion-context-config";
 /** Thread events after which bili may have a new context reading. */
 const METER_EVENTS: readonly string[] = [
   "thread/contextWindowUsage/updated",
@@ -68,7 +72,24 @@ const PROVIDER_SETUP_URL =
 
 type ServerState = View["server"]["state"];
 type LogLevel = View["settings"]["logLevel"];
-type FieldErrors = { host?: string; port?: string; logLevel?: string };
+type FieldErrors = {
+  host?: string;
+  port?: string;
+  logLevel?: string;
+  codexContextSize?: string;
+  claudeContextSize?: string;
+};
+
+type ContextProvider = "codex" | "claude-code";
+
+const CONTEXT_SIZE_ROWS: {
+  provider: ContextProvider;
+  title: string;
+  field: "codexContextSize" | "claudeContextSize";
+}[] = [
+  { provider: "codex", title: "Codex", field: "codexContextSize" },
+  { provider: "claude-code", title: "Claude Code", field: "claudeContextSize" },
+];
 
 export default definePluginApp((app) => {
   app.slots.settingsSection({
@@ -98,7 +119,23 @@ function BiliSettings() {
   const [callError, setCallError] = useState<string | null>(null);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [busy, setBusy] = useState(false);
+  const [contextProviders, setContextProviders] = useState<ContextProvider[]>(
+    [],
+  );
   const latestRequest = useRef(0);
+
+  useEffect(() => {
+    let live = true;
+    rpc.call("getContextProviders", null).then(
+      (providers) => {
+        if (live) setContextProviders(providers);
+      },
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [rpc]);
   const appliedRequest = useRef(0);
 
   // Responses can arrive out of order; only the newest request may win.
@@ -159,6 +196,8 @@ function BiliSettings() {
     logLevel?: LogLevel;
     autoStart?: boolean;
     showMeter?: boolean;
+    codexContextSize?: string;
+    claudeContextSize?: string;
   }): Promise<boolean> => {
     // Switches cannot be invalid, so they have no error to show or clear.
     const fields = Object.keys(edit).filter(
@@ -342,6 +381,44 @@ function BiliSettings() {
         />
       </SettingsList>
 
+      {contextProviders.length === 0 ? null : (
+        <SettingsList
+          title="Default context size"
+          description="The plugin adds each model bili has not seen to bili's config file with this size, after the model's first answer. Leave empty to add nothing."
+        >
+          {CONTEXT_SIZE_ROWS.filter((row) =>
+            contextProviders.includes(row.provider),
+          ).map((row) => (
+            <SettingsListItem
+              key={row.field}
+              title={row.title}
+              description="Thousands of tokens: 200 means 200,000."
+              error={errors[row.field]}
+              control={
+                <div className="flex items-center gap-1.5">
+                  <TextField
+                    label={`${row.title} default context size`}
+                    saved={
+                      settings[row.field] === null
+                        ? ""
+                        : String(settings[row.field])
+                    }
+                    disabled={false}
+                    invalid={errors[row.field] !== undefined}
+                    inputMode="numeric"
+                    onCommit={(value) => save({ [row.field]: value })}
+                    className="w-16 text-right tabular-nums"
+                  />
+                  <span className="text-xs text-subtle-foreground">k</span>
+                </div>
+              }
+            />
+          ))}
+        </SettingsList>
+      )}
+
+      <BiliConfigEditor />
+
       {/* Only output of a bili this plugin started; an external one has none. */}
       {server.logsAvailable && server.logs.length > 0 && (
         <SettingsList title="Logs">
@@ -349,6 +426,157 @@ function BiliSettings() {
         </SettingsList>
       )}
     </div>
+  );
+}
+
+type SaveNote = { tone: "muted" | "error"; text: string } | null;
+
+/**
+ * bili's config file as plain text with a Save button. Save writes the text
+ * as typed. When the plugin adds a model, the editor shows the new text
+ * unless it has unsaved edits.
+ */
+function BiliConfigEditor() {
+  const rpc = useRpc<typeof rpcContract>();
+  const [config, setConfig] = useState<BiliConfig | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [text, setText] = useState("");
+  const [saved, setSaved] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [note, setNote] = useState<SaveNote>(null);
+  const dirty = useRef(false);
+  useEffect(() => {
+    dirty.current = text !== saved;
+  }, [text, saved]);
+
+  // The plugin added a model: show the new file unless edits are pending.
+  useRealtime(CONFIG_CHANNEL, () => {
+    if (dirty.current) return;
+    rpc.call("getBiliConfig", null).then(
+      (next) => {
+        if (dirty.current || next.error !== null) return;
+        setConfig(next);
+        setText(next.text);
+        setSaved(next.text);
+      },
+      () => {},
+    );
+  });
+
+  useEffect(() => {
+    let live = true;
+    rpc.call("getBiliConfig", null).then(
+      (next) => {
+        if (!live) return;
+        setConfig(next);
+        setText(next.text);
+        setSaved(next.text);
+        if (next.error !== null)
+          setNote({ tone: "error", text: `Could not read: ${next.error}` });
+      },
+      (error: unknown) => {
+        if (live) setLoadError(errorMessage(error));
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [rpc]);
+
+  const save = async () => {
+    const check = checkConfigText(text);
+    if (!check.ok) {
+      setNote({ tone: "error", text: `Not saved: ${check.message}` });
+      return;
+    }
+    setSaving(true);
+    try {
+      const result = await rpc.call("saveBiliConfig", { text });
+      if (!result.ok) {
+        setNote({ tone: "error", text: `Not saved: ${result.message}` });
+        return;
+      }
+      setSaved(text);
+      setNote({
+        tone: "muted",
+        text: result.reloaded
+          ? "Saved. bili reloaded its config."
+          : "Saved. bili reads it when it starts.",
+      });
+    } catch (error) {
+      setNote({ tone: "error", text: errorMessage(error) });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (config === null) {
+    return loadError === null ? null : (
+      <SettingsListMessage tone="error">{loadError}</SettingsListMessage>
+    );
+  }
+
+  return (
+    <SettingsList
+      title="bili config"
+      description={
+        <>
+          bili may guess a model&apos;s context window wrong. The plugin adds
+          each new model here with the default size above; change its{" "}
+          <code>context</code> to fix it. Models live under{" "}
+          <code>providers.&lt;route&gt;.models</code>:{" "}
+          <code>mitm://&lt;host&gt;</code> for Codex,{" "}
+          <code>https://&lt;host&gt;</code> for Claude Code. File:{" "}
+          <code>{config.path}</code>
+          {config.exists ? "" : " (not created yet)"}.{" "}
+          <Button
+            variant="link"
+            size="sm"
+            className="h-auto p-0 text-xs"
+            onClick={() => {
+              setText(insertExample(text));
+              setNote(null);
+            }}
+          >
+            Insert example
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-2 py-2">
+        <textarea
+          aria-label="bili config file"
+          spellCheck={false}
+          value={text}
+          onChange={(event) => {
+            setText(event.target.value);
+            setNote(null);
+          }}
+          rows={Math.min(24, Math.max(6, text.split("\n").length + 1))}
+          className="w-full resize-y rounded-md border border-input bg-transparent px-3 py-2 font-mono text-xs focus-visible:border-ring focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+        />
+        <div className="flex items-center justify-between gap-3">
+          <span
+            role={note?.tone === "error" ? "alert" : "status"}
+            className={cn(
+              "text-xs",
+              note?.tone === "error"
+                ? "text-destructive-text"
+                : "text-subtle-foreground",
+            )}
+          >
+            {note?.text}
+          </span>
+          <Button
+            size="sm"
+            disabled={saving || text === saved}
+            onClick={() => void save()}
+          >
+            Save
+          </Button>
+        </div>
+      </div>
+    </SettingsList>
   );
 }
 

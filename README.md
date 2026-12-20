@@ -60,6 +60,8 @@ Settings:
   start.
 - **Start automatically** (default on) — see below.
 - **Show context meter** (default on) — see below.
+- **Default context size** for Codex (default 230k) and Claude Code
+  (default 400k), shown for connected providers — see below.
 
 ### Automatic start
 
@@ -93,6 +95,33 @@ context update bb records for the thread reads
 session is the provider thread id bb records on the thread's context usage
 events. A thread bili does not know, a stopped bili, or **Show context meter**
 off shows no meter. See [SPEC-context-meter.md](SPEC-context-meter.md).
+
+### Context sizes
+
+bili sometimes guesses a model's context window wrong: Codex models get
+1,050,000 from the models.dev registry while Codex works with 258,400, and
+Claude models are capped at 200,000. bili lets a declaration in its config file
+(`~/.config/billion-context/billion-context.json`, or `BILI_CONFIG_FILE` /
+`XDG_CONFIG_HOME`) win over its guess:
+`providers.<route>.models.<model>.context`. The route is `mitm://<host>` for
+traffic through bili's HTTPS proxy (Codex) and `https://<host>` for
+`/bili/<url>` traffic (Claude Code).
+
+The settings page has a **Default context size** row, in thousands of
+tokens, for each connected provider the plugin knows: Codex (default `230`)
+and Claude Code (default `400`). After a thread's first answer the plugin
+looks the session's model and upstream up in `GET /__bili/sessions`; if the
+model is not in the file it adds it under both routes with the provider's
+default × 1000 and calls `POST /__bili/config/reload`. An existing value is
+never changed; an empty default adds nothing. Each thread is checked once
+per plugin load; later answers cost nothing. The first turn of a new model
+still uses bili's guess. A file that is not strict JSON (comments, trailing
+commas) is never rewritten; the plugin log says so once.
+
+To fix a size, edit the file in the **bili config** editor below the rows
+(**Insert example**, **Save**). Save checks that the text is a JSON object,
+writes it as typed and reloads bili when it runs; the editor picks up models
+the plugin adds while it has no unsaved edits. See [SPEC-context-size.md](SPEC-context-size.md).
 
 ### Overview panel
 
@@ -154,8 +183,8 @@ Layout:
 - `app.tsx` — the settings section, the sidebar overview panel, and the
   context meter above the composer.
 - `bili/` — plain modules: settings parsing, health probe, log buffer, the
-  process controller and watch, Codex environment, overview cards, and the
-  context meter data.
+  process controller and watch, Codex environment, overview cards, the
+  context meter data, and bili's config file with automatic context sizes.
 - `components/ui/`, `lib/`, `hooks/` — vendored bb UI components
   (`npx shadcn add @bb/<name>`); not linted or formatted here.
 

@@ -20,6 +20,9 @@ terminal, and see at a glance whether the proxy your agents talk to is up.
 - A context meter above the composer of threads that go through bili: one bar
   per request against bili's context limit, folds in red, updated as the
   thread runs. It can be switched off in settings.
+- Context sizes in bili: after a thread's first answer the plugin adds a
+  model bili's config file does not have yet, with the default size you set
+  for Codex or Claude Code; you fix sizes in the file's editor in settings.
 
 ## Before you start
 

@@ -63,6 +63,8 @@ test("with automatic start off, loading and opening the page never start bili", 
       logLevel: "info",
       autoStart: false,
       showMeter: true,
+      codexContextSize: 230,
+      claudeContextSize: 400,
     });
     assert.equal(initial.server.state.status, "checking");
     assert.deepEqual(initial.server.logs, []);
@@ -129,6 +131,8 @@ test("settings survive a reload", async () => {
       logLevel: "debug",
       autoStart: false,
       showMeter: true,
+      codexContextSize: 230,
+      claudeContextSize: 400,
     });
     await next.harness.lifecycle.dispose();
   } finally {
@@ -154,6 +158,8 @@ test("saves sent together all apply, and a new address is checked without starti
       logLevel: "debug",
       autoStart: false,
       showMeter: true,
+      codexContextSize: 230,
+      claudeContextSize: 400,
     };
     assert.deepEqual((await call("getState")).settings, expected);
 

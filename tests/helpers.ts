@@ -117,7 +117,15 @@ export function settingsFor(
   port: number,
   logLevel: Settings["logLevel"] = "info",
 ): Settings {
-  return { host: HOST, port, logLevel, autoStart: false, showMeter: true };
+  return {
+    host: HOST,
+    port,
+    logLevel,
+    autoStart: false,
+    showMeter: true,
+    codexContextSize: 230,
+    claudeContextSize: 400,
+  };
 }
 
 /** Controller options that run the fake bili with the given environment. */

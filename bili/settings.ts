@@ -18,6 +18,13 @@ export type Settings = {
   autoStart: boolean;
   /** Show the context meter above the composer in threads. */
   showMeter: boolean;
+  /**
+   * Context size, in thousands of tokens, the plugin gives a Codex model it
+   * adds to bili's config; null adds nothing.
+   */
+  codexContextSize: number | null;
+  /** The same for Claude Code models. */
+  claudeContextSize: number | null;
 };
 
 export type SettingsField = keyof Settings;
@@ -29,6 +36,8 @@ export type SettingsEdit = {
   logLevel?: LogLevel;
   autoStart?: boolean;
   showMeter?: boolean;
+  codexContextSize?: string;
+  claudeContextSize?: string;
 };
 
 export type SettingsErrors = Partial<Record<SettingsField, string>>;
@@ -42,11 +51,15 @@ export const DEFAULT_SETTINGS: Settings = {
   logLevel: "info",
   autoStart: true,
   showMeter: true,
+  codexContextSize: 230,
+  claudeContextSize: 400,
 };
 
 const HOST_ERROR =
   "Enter a host name or IP address without a scheme, port, or path.";
 const PORT_ERROR = "Enter a whole number from 1 to 65535.";
+const CONTEXT_SIZE_ERROR =
+  "Enter thousands of tokens, a whole number from 1 to 100000, or leave it empty.";
 
 const HOSTNAME =
   /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i;
@@ -74,12 +87,26 @@ const portTextSchema = z
 
 const logLevelSchema = z.enum(LOG_LEVELS);
 
+const contextSizeSchema = z.number().int().min(1).max(100000).nullable();
+
+/** Empty text clears the size; otherwise whole thousands of tokens. */
+const contextSizeTextSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{0,6}$/)
+  .transform((value) => (value === "" ? null : Number(value)))
+  .pipe(contextSizeSchema);
+
 const storedSettingsSchema = z.object({
   host: hostSchema.catch(DEFAULT_SETTINGS.host),
   port: portNumberSchema.catch(DEFAULT_SETTINGS.port),
   logLevel: logLevelSchema.catch(DEFAULT_SETTINGS.logLevel),
   autoStart: z.boolean().catch(DEFAULT_SETTINGS.autoStart),
   showMeter: z.boolean().catch(DEFAULT_SETTINGS.showMeter),
+  codexContextSize: contextSizeSchema.catch(DEFAULT_SETTINGS.codexContextSize),
+  claudeContextSize: contextSizeSchema.catch(
+    DEFAULT_SETTINGS.claudeContextSize,
+  ),
 });
 
 /** Reads a stored value, falling back to defaults field by field. */
@@ -113,6 +140,13 @@ export function applySettingsEdit(
   }
   if (edit.autoStart !== undefined) next.autoStart = edit.autoStart;
   if (edit.showMeter !== undefined) next.showMeter = edit.showMeter;
+  for (const field of ["codexContextSize", "claudeContextSize"] as const) {
+    const text = edit[field];
+    if (text === undefined) continue;
+    const size = contextSizeTextSchema.safeParse(text);
+    if (size.success) next[field] = size.data;
+    else errors[field] = CONTEXT_SIZE_ERROR;
+  }
 
   return Object.keys(errors).length > 0
     ? { ok: false, errors }

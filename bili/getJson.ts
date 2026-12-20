@@ -1,4 +1,4 @@
-// GET a JSON document from bili; used by the context meter.
+// JSON requests to bili: the context meter's reads and the config reload.
 import { request } from "node:http";
 
 /** A session's detail is large (hundreds of KB); anything past this is wrong. */
@@ -6,6 +6,26 @@ const MAX_BODY_BYTES = 32 * 1024 * 1024;
 
 /** GETs JSON from bili at this address; `null` on any failure. Never throws. */
 export function getJson(
+  host: string,
+  port: number,
+  path: string,
+  timeoutMs: number,
+): Promise<unknown> {
+  return requestJson("GET", host, port, path, timeoutMs);
+}
+
+/** POSTs without a body (bili's actions); `null` on any failure. */
+export function postJson(
+  host: string,
+  port: number,
+  path: string,
+  timeoutMs: number,
+): Promise<unknown> {
+  return requestJson("POST", host, port, path, timeoutMs);
+}
+
+function requestJson(
+  method: "GET" | "POST",
   host: string,
   port: number,
   path: string,
@@ -25,7 +45,7 @@ export function getJson(
         hostname: host,
         port,
         path,
-        method: "GET",
+        method,
         agent: false,
         headers: { accept: "application/json" },
       },

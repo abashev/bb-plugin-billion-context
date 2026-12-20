@@ -14,8 +14,15 @@ import {
   locateBiliCerts,
 } from "./bili/codexEnv.ts";
 import type { BiliCerts } from "./bili/codexEnv.ts";
+import { EMPTY_CONFIG_TEXT, checkConfigText } from "./bili/biliConfig.ts";
+import {
+  biliConfigPath,
+  readConfigText,
+  writeConfigText,
+} from "./bili/biliConfigFile.ts";
+import { ContextSizer } from "./bili/contextSize.ts";
 import { BiliController } from "./bili/controller.ts";
-import { getJson } from "./bili/getJson.ts";
+import { getJson, postJson } from "./bili/getJson.ts";
 import { barFromStatus, meterFromDetail } from "./bili/meter.ts";
 import { dashboardUrl, fetchOverview } from "./bili/overview.ts";
 import { probeAddress } from "./bili/probe.ts";
@@ -34,12 +41,17 @@ import type {
 
 const logLevelSchema = z.enum(LOG_LEVELS);
 
+/** Providers whose new models get a default context size in bili's config. */
+const CONTEXT_PROVIDERS = ["codex", "claude-code"] as const;
+
 const settingsSchema = z.object({
   host: z.string(),
   port: z.number(),
   logLevel: logLevelSchema,
   autoStart: z.boolean(),
   showMeter: z.boolean(),
+  codexContextSize: z.number().nullable(),
+  claudeContextSize: z.number().nullable(),
 });
 
 const serverStateSchema = z.discriminatedUnion("status", [
@@ -81,6 +93,8 @@ const settingsErrorsSchema = z.object({
   host: z.string().optional(),
   port: z.string().optional(),
   logLevel: z.string().optional(),
+  codexContextSize: z.string().optional(),
+  claudeContextSize: z.string().optional(),
 });
 
 const overviewSchema = z.object({
@@ -117,6 +131,16 @@ const meterUpdateSchema = z.object({
   requests: z.number().nullable(),
   bar: meterBarSchema.nullable(),
 });
+const biliConfigSchema = z.object({
+  path: z.string(),
+  /** The file's text, or a starting text when there is no file yet. */
+  text: z.string(),
+  exists: z.boolean(),
+  /** Why the file could not be read; `text` is then the starting text. */
+  error: z.string().nullable(),
+});
+export type BiliConfig = z.infer<typeof biliConfigSchema>;
+
 export type Meter = z.infer<typeof meterSchema>;
 export type MeterUpdate = z.infer<typeof meterUpdateSchema>;
 
@@ -137,6 +161,8 @@ export const rpcContract = defineRpcContract({
       logLevel: logLevelSchema.optional(),
       autoStart: z.boolean().optional(),
       showMeter: z.boolean().optional(),
+      codexContextSize: z.string().optional(),
+      claudeContextSize: z.string().optional(),
     }),
     output: z.discriminatedUnion("ok", [
       z.object({ ok: z.literal(true), view: viewSchema }),
@@ -162,12 +188,29 @@ export const rpcContract = defineRpcContract({
     input: z.object({ threadId: z.string(), since: z.number().nullable() }),
     output: meterUpdateSchema.nullable(),
   },
+  /** Providers with a default context size that are connected in bb. */
+  getContextProviders: {
+    input: z.null(),
+    output: z.array(z.enum(CONTEXT_PROVIDERS)),
+  },
+  /** bili's config file as text, for the editor. */
+  getBiliConfig: { input: z.null(), output: biliConfigSchema },
+  /** Writes the text as typed if it is a JSON object, then reloads bili. */
+  saveBiliConfig: {
+    input: z.object({ text: z.string() }),
+    output: z.discriminatedUnion("ok", [
+      z.object({ ok: z.literal(true), reloaded: z.boolean() }),
+      z.object({ ok: z.literal(false), message: z.string() }),
+    ]),
+  },
 });
 
 /** Realtime channel the settings page listens on; carries no payload. */
 export const CHANGED_CHANNEL = "billion-context-changed";
 /** Realtime channel meters listen on to show or hide; carries no payload. */
 export const METER_CHANNEL = "billion-context-meter";
+/** Realtime channel the config editor listens on after the plugin adds a model. */
+export const CONFIG_CHANNEL = "billion-context-config";
 
 const SETTINGS_KEY = "settings";
 const PUBLISH_INTERVAL_MS = 100;
@@ -175,6 +218,7 @@ const ADDRESS_LOCKED = "Stop the server before changing the address.";
 const OVERVIEW_TIMEOUT_MS = 5000;
 const METER_HISTORY_TIMEOUT_MS = 5000;
 const METER_UPDATE_TIMEOUT_MS = 2000;
+const BILI_CONFIG_TIMEOUT_MS = 5000;
 
 const CONTEXT_USAGE_EVENT = "thread/contextWindowUsage/updated";
 
@@ -288,10 +332,7 @@ export function createPlugin(options: PluginOptions) {
     // Saves run one at a time against the latest settings. The new value is
     // in effect before it is written, so a Start in between uses it.
     let saving: Promise<void> = Promise.resolve();
-    /**
-     * The bili session of a bb thread: the provider's thread id, which bb
-     * records on the thread's context usage events.
-     */
+    /** The bili session of a bb thread, from its latest context usage event. */
     async function biliSession(threadId: string): Promise<string | null> {
       try {
         const [row] = await bb.sdk.threads.events.list({
@@ -300,13 +341,45 @@ export function createPlugin(options: PluginOptions) {
           order: "desc",
           limit: 1,
         });
-        return row?.type === CONTEXT_USAGE_EVENT
-          ? row.data.providerThreadId || null
-          : null;
+        if (row?.type !== CONTEXT_USAGE_EVENT || !row.data.providerThreadId)
+          return null;
+        return row.data.providerThreadId;
       } catch {
         return null;
       }
     }
+
+    const configPath = biliConfigPath(env);
+    const reloadBiliConfig = () =>
+      postJson(
+        settings.host,
+        settings.port,
+        "/__bili/config/reload",
+        BILI_CONFIG_TIMEOUT_MS,
+      );
+    const sizer = new ContextSizer({
+      defaultSize: (providerId) => {
+        const thousands =
+          providerId === "codex"
+            ? settings.codexContextSize
+            : providerId === "claude-code"
+              ? settings.claudeContextSize
+              : null;
+        return thousands === null ? null : thousands * 1000;
+      },
+      session: biliSession,
+      changed: () => void bb.realtime.publish(CONFIG_CHANNEL, null),
+      sessions: () =>
+        getJson(
+          settings.host,
+          settings.port,
+          "/__bili/sessions",
+          BILI_CONFIG_TIMEOUT_MS,
+        ),
+      reload: reloadBiliConfig,
+      configPath,
+      log: (level, message) => bb.log[level](message),
+    });
 
     async function save(edit: SettingsEdit) {
       const result = applySettingsEdit(settings, edit);
@@ -390,6 +463,50 @@ export function createPlugin(options: PluginOptions) {
           since,
         );
       },
+      getContextProviders: async () => {
+        try {
+          const providers = await bb.sdk.providers.list();
+          return CONTEXT_PROVIDERS.filter((id) =>
+            providers.some(
+              (provider) => provider.id === id && provider.available,
+            ),
+          );
+        } catch {
+          return [];
+        }
+      },
+      getBiliConfig: () => {
+        try {
+          const text = readConfigText(configPath);
+          return {
+            path: configPath,
+            text: text ?? EMPTY_CONFIG_TEXT,
+            exists: text !== null,
+            error: null,
+          };
+        } catch (error) {
+          return {
+            path: configPath,
+            text: EMPTY_CONFIG_TEXT,
+            exists: false,
+            error: String(error),
+          };
+        }
+      },
+      saveBiliConfig: async ({ text }) => {
+        const check = checkConfigText(text);
+        if (!check.ok) return { ok: false as const, message: check.message };
+        try {
+          writeConfigText(configPath, text);
+        } catch (error) {
+          return { ok: false as const, message: String(error) };
+        }
+        bb.log.info(`Saved ${configPath}`);
+        return {
+          ok: true as const,
+          reloaded: (await reloadBiliConfig()) !== null,
+        };
+      },
       saveSettings: (edit) => {
         const result = saving.then(() => save(edit));
         saving = result.then(
@@ -420,6 +537,10 @@ export function createPlugin(options: PluginOptions) {
               statusMessage: `Not routed through bili: ${route.reason}`,
             };
       },
+    );
+
+    bb.events.on("thread.idle", ({ thread }) =>
+      sizer.onIdle(thread.id, thread.providerId),
     );
 
     bb.onDispose(async () => {

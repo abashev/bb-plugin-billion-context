@@ -1,0 +1,368 @@
+// Default context sizes for new models (ContextSizer against a temp file and
+// fake bili calls) and the plugin wiring: thread.idle, connected providers,
+// the config editor RPCs.
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { after, test } from "node:test";
+import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
+import { ContextSizer } from "../bili/contextSize.ts";
+import { createPlugin } from "../server.ts";
+import type { BiliConfig } from "../server.ts";
+import {
+  HOST,
+  close,
+  fakeBiliOptions,
+  freePort,
+  settingsFor,
+} from "./helpers.ts";
+
+const SESSION = "01a28ff9-62f9";
+const SESSIONS = {
+  sessions: [
+    { id: "other", model: "x", upstreamOrigin: "https://example.com" },
+    { id: SESSION, model: "gpt-6-luna", upstreamOrigin: "https://chatgpt.com" },
+  ],
+};
+const CODEX_DEFAULT = 230000;
+
+function tempConfig(text?: string): string {
+  const dir = mkdtempSync(path.join(tmpdir(), "bili-size-"));
+  const file = path.join(dir, "billion-context.json");
+  if (text !== undefined) writeFileSync(file, text);
+  return file;
+}
+
+type Calls = {
+  session: number;
+  sessions: number;
+  reload: number;
+  changed: number;
+};
+
+function sizerFor(
+  configPath: string,
+  overrides: {
+    defaultSize?: (providerId: string) => number | null;
+    session?: string | null;
+    sessions?: unknown;
+  } = {},
+) {
+  const calls: Calls = { session: 0, sessions: 0, reload: 0, changed: 0 };
+  const logs: string[] = [];
+  const sizer = new ContextSizer({
+    defaultSize:
+      overrides.defaultSize ??
+      ((id) => (id === "codex" ? CODEX_DEFAULT : null)),
+    session: async () => {
+      calls.session += 1;
+      return overrides.session === undefined ? SESSION : overrides.session;
+    },
+    sessions: async () => {
+      calls.sessions += 1;
+      return overrides.sessions === undefined ? SESSIONS : overrides.sessions;
+    },
+    reload: async () => {
+      calls.reload += 1;
+      return { ok: true };
+    },
+    changed: () => {
+      calls.changed += 1;
+    },
+    configPath,
+    log: (level, message) => logs.push(`${level}: ${message}`),
+  });
+  return { sizer, calls, logs };
+}
+
+const lunaUnder = (file: string, route: string): unknown =>
+  JSON.parse(readFileSync(file, "utf8")).providers[route]?.models["gpt-6-luna"]
+    ?.context;
+
+test("a new model gets the provider's default under both routes", async () => {
+  const file = tempConfig('{ "providers": {}, "passthrough": false }');
+  const { sizer, calls, logs } = sizerFor(file);
+  await sizer.onIdle("thr_a", "codex");
+  assert.equal(lunaUnder(file, "mitm://chatgpt.com"), CODEX_DEFAULT);
+  assert.equal(lunaUnder(file, "https://chatgpt.com"), CODEX_DEFAULT);
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).passthrough, false);
+  assert.equal(calls.reload, 1);
+  assert.equal(calls.changed, 1);
+  assert.deepEqual(logs, [
+    "info: Added gpt-6-luna to bili config (mitm://chatgpt.com, https://chatgpt.com): 230000",
+  ]);
+});
+
+test("a model already in the file keeps its value and nothing is written", async () => {
+  const text = JSON.stringify({
+    providers: {
+      "mitm://chatgpt.com": { models: { "gpt-6-luna": { context: 258400 } } },
+      "https://chatgpt.com": { models: { "gpt-6-luna": { context: 1 } } },
+    },
+  });
+  const file = tempConfig(text);
+  const mtime = statSync(file).mtimeMs;
+  const { sizer, calls, logs } = sizerFor(file);
+  await sizer.onIdle("thr_a", "codex");
+  assert.equal(readFileSync(file, "utf8"), text);
+  assert.equal(statSync(file).mtimeMs, mtime);
+  assert.deepEqual(calls, { session: 1, sessions: 1, reload: 0, changed: 0 });
+  assert.deepEqual(logs, []);
+});
+
+test("later answers of a checked thread cost nothing", async () => {
+  const file = tempConfig();
+  const { sizer, calls } = sizerFor(file);
+  await sizer.onIdle("thr_a", "codex");
+  const mtime = statSync(file).mtimeMs;
+  await sizer.onIdle("thr_a", "codex");
+  await sizer.onIdle("thr_a", "codex");
+  assert.deepEqual(calls, { session: 1, sessions: 1, reload: 1, changed: 1 });
+  assert.equal(statSync(file).mtimeMs, mtime);
+});
+
+test("creates the file when bili has none yet", async () => {
+  const file = tempConfig();
+  await sizerFor(file).sizer.onIdle("thr_a", "codex");
+  assert.equal(lunaUnder(file, "mitm://chatgpt.com"), CODEX_DEFAULT);
+});
+
+test("an empty default or another provider reads nothing; the thread stays unchecked", async () => {
+  const file = tempConfig();
+  let size: number | null = null;
+  const { sizer, calls } = sizerFor(file, {
+    defaultSize: (id) => (id === "codex" ? size : null),
+  });
+  await sizer.onIdle("thr_a", "codex");
+  await sizer.onIdle("thr_b", "gemini");
+  assert.deepEqual(calls, { session: 0, sessions: 0, reload: 0, changed: 0 });
+  size = 128000;
+  await sizer.onIdle("thr_a", "codex");
+  assert.equal(lunaUnder(file, "https://chatgpt.com"), 128000);
+});
+
+test("a thread without a bili session yet is tried again next turn", async () => {
+  const file = tempConfig();
+  const { sizer, calls } = sizerFor(file, { session: null });
+  await sizer.onIdle("thr_a", "codex");
+  await sizer.onIdle("thr_a", "codex");
+  assert.equal(calls.session, 2);
+  assert.equal(calls.sessions, 0);
+});
+
+test("nothing is written when bili does not answer", async () => {
+  const file = tempConfig();
+  const { sizer, calls } = sizerFor(file, { sessions: null });
+  await sizer.onIdle("thr_a", "codex");
+  await sizer.onIdle("thr_a", "codex");
+  assert.equal(calls.sessions, 1);
+  assert.throws(() => statSync(file));
+});
+
+test("a file bili parses but JSON does not is left alone, logged once", async () => {
+  const text = '{\n  // mine\n  "providers": {},\n}\n';
+  const file = tempConfig(text);
+  const { sizer, calls, logs } = sizerFor(file);
+  await sizer.onIdle("thr_a", "codex");
+  await sizer.onIdle("thr_b", "codex");
+  assert.equal(readFileSync(file, "utf8"), text);
+  assert.equal(calls.reload, 0);
+  assert.equal(logs.length, 1);
+  assert.match(logs[0] ?? "", /^warn: Not updating .*billion-context\.json: /);
+});
+
+// --- plugin wiring ---------------------------------------------------------
+
+const THREAD = "thr_sized";
+const servers: Server[] = [];
+after(async () => {
+  for (const server of servers) await close(server);
+});
+
+/** A bili that lists one session and counts config reloads. */
+async function listenBili(port: number) {
+  const seen: string[] = [];
+  const server = createServer((req, res) => {
+    seen.push(`${req.method} ${req.url}`);
+    let body: unknown = { ok: true, instanceId: "size-instance" };
+    if (req.url === "/__bili/sessions") body = SESSIONS;
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(body));
+  });
+  await new Promise<void>((resolve) => server.listen(port, HOST, resolve));
+  servers.push(server);
+  return seen;
+}
+
+async function loadPlugin(
+  port: number,
+  configPath: string,
+  stored: Record<string, unknown> = {},
+) {
+  const host = createFakePluginHost({
+    pluginId: "billion-context",
+    sdk: {
+      providers: {
+        list: async () => [
+          { id: "codex", available: true },
+          { id: "claude-code", available: false },
+          { id: "gemini", available: true },
+        ],
+      },
+      threads: {
+        events: {
+          list: async () => [
+            {
+              type: "thread/contextWindowUsage/updated",
+              data: {
+                providerThreadId: SESSION,
+                contextWindowUsage: {
+                  estimated: false,
+                  usedTokens: 1000,
+                  modelContextWindow: 258400,
+                },
+              },
+            },
+          ],
+        },
+      },
+    },
+  });
+  await host.bb.storage.kv.set("settings", { ...settingsFor(port), ...stored });
+  const factory = createPlugin({
+    ...fakeBiliOptions({ BILI_CONFIG_FILE: configPath }),
+  });
+  await factory(host.bb);
+  const { harness } = host;
+  const idle = (providerId = "codex") =>
+    harness.emitThreadEvent("thread.idle", {
+      thread: { id: THREAD, providerId } as never,
+      lastAssistantText: null,
+    });
+  return { harness, idle };
+}
+
+test("the plugin adds a Codex thread's new model with the Codex default", async () => {
+  const port = await freePort();
+  const seen = await listenBili(port);
+  const file = tempConfig();
+  const { harness, idle } = await loadPlugin(port, file);
+  try {
+    await idle();
+    await idle();
+    assert.equal(lunaUnder(file, "mitm://chatgpt.com"), CODEX_DEFAULT);
+    assert.deepEqual(seen, [
+      "GET /__bili/sessions",
+      "POST /__bili/config/reload",
+    ]);
+    assert.ok(
+      harness.inspection.realtimeSignals.some(
+        (signal) => signal.channel === "billion-context-config",
+      ),
+    );
+  } finally {
+    await harness.lifecycle.dispose();
+  }
+});
+
+test("the Claude Code default applies to Claude Code threads", async () => {
+  const port = await freePort();
+  await listenBili(port);
+  const file = tempConfig();
+  const { harness, idle } = await loadPlugin(port, file, {
+    claudeContextSize: 64,
+  });
+  try {
+    await idle("claude-code");
+    assert.equal(lunaUnder(file, "https://chatgpt.com"), 64000);
+  } finally {
+    await harness.lifecycle.dispose();
+  }
+});
+
+test("an empty default never touches bili or the file", async () => {
+  const port = await freePort();
+  const seen = await listenBili(port);
+  const file = tempConfig();
+  const { harness, idle } = await loadPlugin(port, file, {
+    codexContextSize: null,
+  });
+  try {
+    await idle();
+    assert.deepEqual(seen, []);
+    assert.throws(() => statSync(file));
+  } finally {
+    await harness.lifecycle.dispose();
+  }
+});
+
+test("only connected providers with a default get a settings row", async () => {
+  const port = await freePort();
+  const { harness } = await loadPlugin(port, tempConfig());
+  try {
+    assert.deepEqual(
+      await harness.behavior.callRpc("getContextProviders", null),
+      ["codex"],
+    );
+  } finally {
+    await harness.lifecycle.dispose();
+  }
+});
+
+test("the editor reads, validates, writes as typed and reloads", async () => {
+  const port = await freePort();
+  const seen = await listenBili(port);
+  const file = tempConfig();
+  const { harness } = await loadPlugin(port, file);
+  try {
+    const empty = (await harness.behavior.callRpc(
+      "getBiliConfig",
+      null,
+    )) as BiliConfig;
+    assert.deepEqual(empty, {
+      path: file,
+      text: '{\n  "providers": {}\n}\n',
+      exists: false,
+      error: null,
+    });
+
+    const bad = await harness.behavior.callRpc("saveBiliConfig", {
+      text: "{ nope",
+    });
+    assert.equal((bad as { ok: boolean }).ok, false);
+    assert.throws(() => statSync(file));
+
+    const typed = '{ "providers": {   } }';
+    assert.deepEqual(
+      await harness.behavior.callRpc("saveBiliConfig", { text: typed }),
+      { ok: true, reloaded: true },
+    );
+    assert.equal(readFileSync(file, "utf8"), typed);
+    assert.deepEqual(seen, ["POST /__bili/config/reload"]);
+    const saved = (await harness.behavior.callRpc(
+      "getBiliConfig",
+      null,
+    )) as BiliConfig;
+    assert.equal(saved.text, typed);
+    assert.equal(saved.exists, true);
+  } finally {
+    await harness.lifecycle.dispose();
+  }
+});
+
+test("editor save works with bili stopped", async () => {
+  const port = await freePort();
+  const file = tempConfig();
+  const { harness } = await loadPlugin(port, file);
+  try {
+    assert.deepEqual(
+      await harness.behavior.callRpc("saveBiliConfig", { text: "{}" }),
+      { ok: true, reloaded: false },
+    );
+    assert.equal(readFileSync(file, "utf8"), "{}");
+  } finally {
+    await harness.lifecycle.dispose();
+  }
+});
