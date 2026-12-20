@@ -3,6 +3,10 @@ terminal, and see at a glance whether the proxy your agents talk to is up.
 
 ## What you get
 
+- Independent routing for local Codex and Claude Code processes, both on
+  by default. Claude Code can use a trusted gateway. Each provider switch
+  also controls its context meter and automatic model additions.
+
 - A status light on the plugin's settings page: green only when bili answers
   its health check, red when it is stopped, failed, unhealthy, or when
   another service holds the port.

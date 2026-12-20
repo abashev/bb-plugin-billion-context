@@ -217,7 +217,7 @@ export const rpcContract = defineRpcContract({
 
 /** Realtime channel the settings page listens on; carries no payload. */
 export const CHANGED_CHANNEL = "billion-context-changed";
-/** Realtime channel meters listen on to show or hide; carries no payload. */
+/** Meters reload when their provider ID appears in this channel’s payload. */
 export const METER_CHANNEL = "billion-context-meter";
 /** Realtime channel the config editor listens on after the plugin adds a model. */
 export const CONFIG_CHANNEL = "billion-context-config";

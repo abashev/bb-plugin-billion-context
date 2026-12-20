@@ -27,14 +27,17 @@ Then open **Settings → Installed plugins → Billion Context**.
 
 ## Using it
 
-The **Billion Context server** section runs only the bili proxy. New Codex
-threads go through it on their own (see [Codex threads](#codex-threads));
-other agents go through it once each provider is set up as described in the
-billion-context
-[quickstart](https://github.com/ranxianglei/billion-context#quickstart); the
-section links there too.
+Each connected provider has a **Use for this provider** switch. Codex and
+Claude Code both default to on. New local provider processes use a healthy
+bili, including one started outside bb. No bili client plugins, hooks or MCP
+setup are required.
 
-![Billion Context settings: status of bili and Codex routing, address, logging level, automatic start, context meter and default context sizes](docs/settings.png)
+Switching a provider off hides its other controls and its meters in open
+threads. It also stops automatic model additions for that provider. Saved
+values survive. Changes to routing take effect when bb next starts a provider
+process. Running clients keep their environment. The switches leave server
+startup, the shared **bili config** editor and terminal launches alone.
+The server's **Logs** appear below the editor.
 
 | Status             | Meaning                                                    | Start | Stop |
 | ------------------ | ---------------------------------------------------------- | ----- | ---- |
@@ -96,7 +99,7 @@ context update bb records for the thread reads
 `GET /__bili/plugin/status?conversationId=<id>` and adds the new bar. The bili
 session is the provider thread id bb records on the thread's context usage
 events. A thread bili does not know, a stopped bili, or **Show context meter**
-off shows no meter. See [SPEC-context-meter.md](SPEC-context-meter.md).
+off shows no meter. A provider must also be enabled to show its meter. See [SPEC-context-meter.md](SPEC-context-meter.md).
 
 ![Context meter above the composer: one bar per request against bili's 400k limit, a fold in red](docs/context-meter.png)
 
@@ -108,15 +111,16 @@ Claude models are capped at 200,000. bili lets a declaration in its config file
 (the file the running bili reports; by default
 `~/.config/billion-context/billion-context.json`, or `BILI_CONFIG_FILE` /
 `XDG_CONFIG_HOME`) win over its guess:
-`providers.<route>.models.<model>.context`. The route is `mitm://<host>` for
-traffic through bili's HTTPS proxy (Codex) and `https://<host>` for
-`/bili/<url>` traffic (Claude Code).
+`providers.<route>.models.<model>.context`. Codex uses `mitm://<host>` from the
+session upstream, including its port when present. Claude Code uses the
+full upstream endpoint, including any path prefix. Changing the endpoint
+leaves old keys in place. Edit or remove them in **bili config** as needed.
 
 The settings page has a **Default context size** row, in thousands of
 tokens, for each connected provider the plugin knows: Codex (default `230`)
 and Claude Code (default `400`). After a thread's first answer the plugin
-looks the session's model and upstream up in `GET /__bili/sessions`; if the
-model is not in the file it adds it under both routes with the provider's
+reads the session from `GET /__bili/sessions`. For an enabled provider it
+adds a missing context on that provider's route with the configured
 default × 1000 and calls `POST /__bili/config/reload`. An existing value is
 never changed; an empty default adds nothing. Each thread is checked once
 per plugin load; later answers cost nothing. The first turn of a new model
@@ -146,10 +150,23 @@ process only, then SIGKILL if it does not exit within 5 seconds.
 
 ![Billion Context panel in the sidebar footer with the bili dashboard's overview cards](docs/overview-panel.png)
 
+### Claude Code threads
+
+Leave **Endpoint** empty to use `https://api.anthropic.com`. For a corporate
+gateway enter its HTTPS base URL before `/v1/messages`, for example
+`https://gateway.example/anthropic`. Local loopback relays also accept HTTP.
+Only use a trusted endpoint. It receives Claude credentials and prompts.
+
+When routing is active, bb sets `ANTHROPIC_BASE_URL` to
+`http://<host>:<port>/bili/<endpoint>` and `DISABLE_AUTO_COMPACT` to `1`
+together. Profiles and sign-in stay with Claude Code. If bili is unavailable,
+the plugin sets neither variable and Claude uses its own endpoint and
+compaction settings. See [Provider routing](SPEC-provider-routing.md).
+
 ### Codex threads
 
-While a healthy bili answers on the saved address (started here or
-elsewhere), bb starts every new Codex provider process on this machine with:
+With Codex enabled and a healthy bili at the saved address, bb starts new
+local Codex provider processes with the following environment.
 
 | Variable                | Value                            |
 | ----------------------- | -------------------------------- |
@@ -164,7 +181,7 @@ folder under `$XDG_DATA_HOME` or `~/.local/share` (`billion-context` for the
 `main` channel). bili is looked up once, when the plugin loads; after
 reinstalling bili, reload the plugin. When bili is not running, its certificate is missing, or the
 thread runs on another machine, nothing is added and Codex starts as usual.
-The **Codex** row under Status shows which case applies; a running Codex keeps
+The **Codex** section shows which case applies; a running Codex keeps
 the environment it started with. Nothing is written to disk. See
 [SPEC-codex-env.md](SPEC-codex-env.md).
 
@@ -191,7 +208,7 @@ Layout:
 - `app.tsx` — the settings section, the sidebar overview panel, and the
   context meter above the composer.
 - `bili/` — plain modules: settings parsing, health probe, log buffer, the
-  process controller and watch, Codex environment, overview cards, the
+  process controller and watch, provider environments, overview cards, the
   context meter data, and bili's config file with automatic context sizes.
 - `components/ui/`, `lib/`, `hooks/` — vendored bb UI components
   (`npx shadcn add @bb/<name>`); not linted or formatted here.

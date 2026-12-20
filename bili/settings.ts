@@ -6,6 +6,7 @@
 import { isIP } from "node:net";
 import { hostname, networkInterfaces } from "node:os";
 import { z } from "zod";
+import { ANTHROPIC_URL } from "./biliConfig.ts";
 
 export const LOG_LEVELS = ["info", "debug"] as const;
 export type LogLevel = (typeof LOG_LEVELS)[number];
@@ -64,7 +65,6 @@ export const DEFAULT_SETTINGS: Settings = {
   claudeContextSize: 400,
 };
 
-export const ANTHROPIC_URL = "https://api.anthropic.com";
 const ENDPOINT_ERROR =
   "Enter a trusted HTTPS base URL or local loopback HTTP URL without credentials, query or fragment, or clear the field.";
 const LOOP_ERROR =

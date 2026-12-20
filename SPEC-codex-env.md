@@ -1,6 +1,7 @@
 # Spec Delta: Codex environment injection
 
-Status: implemented
+Status: implemented. See [provider routing](SPEC-provider-routing.md) for
+the provider switches and Claude Code integration.
 
 ## Objective
 
@@ -90,7 +91,7 @@ the current global `SSL_CERT_FILE`.
   secret.
 
 - **When injection applies.** All of these hold at resolve time:
-  1. The plugin is installed and enabled (bb calls it only then).
+  1. The plugin and the Codex provider switch are enabled.
   2. The request is for the bb machine itself, not a remote host.
   3. A healthy bili answers on the configured address — started by the plugin
      or externally (`GET /__bili/health` with `ok: true` and an instance id).
@@ -101,7 +102,7 @@ the current global `SSL_CERT_FILE`.
 
 - **Health line.** `experimental_contributeEnvHealth("codex", …)` reports what
   the next Codex start would get, e.g. "Codex → bili at 127.0.0.1:18787" or
-  "Not routed through bili: bili is not running". For another machine it
+  "Not routed through bili: bili is not running". For another machine or a disabled provider it
   reports nothing.
 - **Settings page.** One read-only line in the panel shows the resolved
   certificate path and whether Codex will be routed through bili.
@@ -127,8 +128,7 @@ the current global `SSL_CERT_FILE`.
 6. With the bili variables removed from bb settings (machine environment) and
    bili running from the plugin, a Codex thread in bb shows its traffic in the
    bili logs.
-7. Providers other than `codex` (Claude Code included) get nothing from this
-   plugin.
+7. Only Codex gets these four variables. Claude Code has its own route.
 8. Unchanged: start/stop/log behavior from [SPEC.md](SPEC.md), and no files
    are written outside the plugin's own storage.
 9. With the bili variables removed from bb settings and the plugin injecting,
@@ -139,7 +139,7 @@ the current global `SSL_CERT_FILE`.
 - **Always** compute paths and the origin on the server from validated
   settings; the origin is the address that was just probed, even if settings
   change during the probe.
-- **Ask first** before injecting into any provider other than Codex, or before
+- **Ask first** before adding another provider beyond Codex and Claude Code or
   adding codex arguments or a `CODEX_HOME` overlay.
 - **Never** write to `~/.codex`, global shell files, launchd or bili's data
   folder; never generate or modify certificates; never inject a proxy that is
@@ -150,8 +150,6 @@ the current global `SSL_CERT_FILE`.
 - `bili codex` extras: `-c` provider rewrites for HTTP upstreams, `--no-daemon`,
   context-budget arguments, the `CODEX_HOME` overlay and native bili MCP tools —
   they need codex arguments or config files, not environment variables.
-- Claude Code and other providers — Claude uses `ANTHROPIC_BASE_URL`, a
-  separate integration.
 - Remote machines — bili runs on the bb machine only (V1 boundary).
 - Removing the user's current global variables — the user does that by hand.
 
@@ -187,7 +185,7 @@ bili like the rest of its traffic.
    configured address; otherwise contribute nothing.
 2. **Only add variables.** The four variables above; inherited `HTTP_PROXY`,
    `ALL_PROXY` and `NO_PROXY` stay as they are.
-3. **No settings switch.** An installed and enabled plugin is enough.
+3. **Provider switch.** Codex routing defaults to on.
 4. **Global variables live in bb settings** (machine environment). The user
    removes them before the manual check in criterion 6.
 5. **No extra certificate variable for provider usage** — see

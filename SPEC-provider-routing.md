@@ -1,6 +1,6 @@
 # Spec Delta: Provider routing in bb
 
-Status: approved for implementation
+Status: implemented
 
 ## Objective
 
@@ -11,10 +11,9 @@ existing environment. No `bili plugin install`, MCP registration or session
 hooks are required. bili supplies the context tools in
 [proxy mode](https://github.com/ranxianglei/billion-context/blob/9c4e7d4b/docs/technical-notes.md#two-compression-modes--who-executes-compress).
 
-This replaces the Codex-only rule in [SPEC.md](SPEC.md), the
-no-switch decision in [SPEC-codex-env.md](SPEC-codex-env.md) and the shared
-default-size list in [SPEC-context-size.md](SPEC-context-size.md). It also
-extends the visibility rules in [SPEC-context-meter.md](SPEC-context-meter.md).
+This extends [SPEC.md](SPEC.md), [Codex routing](SPEC-codex-env.md),
+[model defaults](SPEC-context-size.md) and the
+[context meter](SPEC-context-meter.md).
 
 ## Settings page
 

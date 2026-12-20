@@ -12,6 +12,8 @@ export type ContextSizeEdit =
 /** What the editor starts with when bili has no config file yet. */
 export const EMPTY_CONFIG_TEXT = '{\n  "providers": {}\n}\n';
 
+export const ANTHROPIC_URL = "https://api.anthropic.com";
+
 /** Sizes bb reported on 2026-12 for the models it runs through bili. */
 const EXAMPLE_PROVIDERS: Record<string, Record<string, number>> = {
   "mitm://chatgpt.com": {
@@ -19,7 +21,7 @@ const EXAMPLE_PROVIDERS: Record<string, Record<string, number>> = {
     "gpt-6-sol": 258400,
     "gpt-6-luna": 258400,
   },
-  "https://api.anthropic.com": {
+  [ANTHROPIC_URL]: {
     "claude-opus-5-5": 1000000,
   },
 };

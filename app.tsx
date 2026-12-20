@@ -47,12 +47,14 @@ import {
 } from "@/components/ui/settings-section";
 import { cn } from "@/lib/utils";
 import {
+  ANTHROPIC_URL,
   checkConfigText,
   insertExample,
   isEmptyConfig,
 } from "./bili/biliConfig.ts";
 import { extendMeter, formatLimit, missedRequests } from "./bili/meter.ts";
 import { OVERVIEW_CARDS } from "./bili/overview-cards.ts";
+import type { SettingsEdit } from "./bili/settings.ts";
 import type { BiliConfig, Meter, Overview, View, rpcContract } from "./server";
 
 /** Matches CHANGED_CHANNEL in server.ts. */
@@ -70,9 +72,6 @@ const METER_EVENTS: readonly string[] = [
 const POLL_INTERVAL_MS = 3000;
 const OVERVIEW_POLL_INTERVAL_MS = 30_000;
 const PLUGIN_NAME = "Billion Context";
-/** billion-context's guide to routing each agent provider through bili. */
-const PROVIDER_SETUP_URL =
-  "https://github.com/ranxianglei/billion-context#quickstart";
 
 type ServerState = View["server"]["state"];
 type LogLevel = View["settings"]["logLevel"];
@@ -80,19 +79,31 @@ type FieldErrors = {
   host?: string;
   port?: string;
   logLevel?: string;
+  claudeEndpoint?: string;
   codexContextSize?: string;
   claudeContextSize?: string;
 };
 
 type ContextProvider = "codex" | "claude-code";
 
-const CONTEXT_SIZE_ROWS: {
+const PROVIDER_ROWS: {
   provider: ContextProvider;
+  enabled: "codexEnabled" | "claudeEnabled";
   title: string;
   field: "codexContextSize" | "claudeContextSize";
 }[] = [
-  { provider: "codex", title: "Codex", field: "codexContextSize" },
-  { provider: "claude-code", title: "Claude Code", field: "claudeContextSize" },
+  {
+    provider: "codex",
+    enabled: "codexEnabled",
+    title: "Codex",
+    field: "codexContextSize",
+  },
+  {
+    provider: "claude-code",
+    enabled: "claudeEnabled",
+    title: "Claude Code",
+    field: "claudeContextSize",
+  },
 ];
 
 export default definePluginApp((app) => {
@@ -129,15 +140,21 @@ function BiliSettings() {
   const latestRequest = useRef(0);
 
   useEffect(() => {
-    let live = true;
-    rpc.call("getContextProviders", null).then(
-      (providers) => {
-        if (live) setContextProviders(providers);
-      },
-      () => {},
-    );
+    let latest = 0;
+    const loadProviders = () => {
+      const id = ++latest;
+      rpc.call("getContextProviders", null).then(
+        (providers) => {
+          if (id === latest) setContextProviders(providers);
+        },
+        () => {},
+      );
+    };
+    loadProviders();
+    window.addEventListener("focus", loadProviders);
     return () => {
-      live = false;
+      latest++;
+      window.removeEventListener("focus", loadProviders);
     };
   }, [rpc]);
   const appliedRequest = useRef(0);
@@ -185,7 +202,12 @@ function BiliSettings() {
 
   const act = async (method: "start" | "stop") => {
     // Starting locks the address, so rejected address drafts are dropped.
-    if (method === "start") setErrors(({ logLevel }) => ({ logLevel }));
+    if (method === "start")
+      setErrors((previous) => ({
+        ...previous,
+        host: undefined,
+        port: undefined,
+      }));
     setBusy(true);
     try {
       await apply(() => rpc.call(method, null));
@@ -194,19 +216,11 @@ function BiliSettings() {
     }
   };
 
-  const save = async (edit: {
-    host?: string;
-    port?: string;
-    logLevel?: LogLevel;
-    autoStart?: boolean;
-    showMeter?: boolean;
-    codexContextSize?: string;
-    claudeContextSize?: string;
-  }): Promise<boolean> => {
-    // Switches cannot be invalid, so they have no error to show or clear.
+  const save = async (edit: SettingsEdit): Promise<boolean> => {
+    // Only text and select fields can have validation errors.
     const fields = Object.keys(edit).filter(
       (field): field is keyof FieldErrors =>
-        field !== "autoStart" && field !== "showMeter",
+        typeof edit[field as keyof SettingsEdit] === "string",
     );
     let saved = false;
     await apply(async () => {
@@ -214,6 +228,12 @@ function BiliSettings() {
       saved = result.ok;
       setErrors((current) => {
         const next = { ...current };
+        if (result.ok && edit.codexEnabled === false)
+          delete next.codexContextSize;
+        if (result.ok && edit.claudeEnabled === false) {
+          delete next.claudeContextSize;
+          delete next.claudeEndpoint;
+        }
         for (const field of fields) {
           if (result.ok) delete next[field];
           else next[field] = result.errors[field];
@@ -240,19 +260,6 @@ function BiliSettings() {
 
   return (
     <div className="space-y-6">
-      <p className="text-sm text-muted-foreground">
-        This runs only the bili proxy server. New Codex threads use it on their
-        own; other agents do not use it until you set up each provider as
-        described in the{" "}
-        <UrlLink
-          href={PROVIDER_SETUP_URL}
-          target="_blank"
-          className="font-medium text-foreground underline underline-offset-2"
-        >
-          billion-context quickstart
-        </UrlLink>
-        .
-      </p>
       <SettingsList title="Status">
         <SettingsListItem
           leading={<StatusLight tone={status.tone} />}
@@ -276,15 +283,6 @@ function BiliSettings() {
                 Stop
               </Button>
             </div>
-          }
-        />
-        <SettingsListItem
-          leading={codex.routed ? <StatusLight tone="green" /> : undefined}
-          title="Codex"
-          description={
-            codex.certPath === null
-              ? codex.message
-              : `${codex.message} Certificate: ${codex.certPath}`
           }
         />
         {callError === null ? null : (
@@ -385,41 +383,80 @@ function BiliSettings() {
         />
       </SettingsList>
 
-      {contextProviders.length === 0 ? null : (
-        <SettingsList
-          title="Default context size"
-          description="The plugin adds each model bili has not seen to bili's config file with this size, after the model's first answer. Leave empty to add nothing."
-        >
-          {CONTEXT_SIZE_ROWS.filter((row) =>
-            contextProviders.includes(row.provider),
-          ).map((row) => (
+      {PROVIDER_ROWS.filter((row) =>
+        contextProviders.includes(row.provider),
+      ).map((row) => {
+        const enabled = settings[row.enabled];
+        const route = row.provider === "codex" ? codex : view.claude;
+        return (
+          <SettingsList key={row.provider} title={row.title}>
             <SettingsListItem
-              key={row.field}
-              title={row.title}
-              description="Thousands of tokens: 200 means 200,000."
-              error={errors[row.field]}
+              title="Use for this provider"
               control={
-                <div className="flex items-center gap-1.5">
-                  <TextField
-                    label={`${row.title} default context size`}
-                    saved={
-                      settings[row.field] === null
-                        ? ""
-                        : String(settings[row.field])
-                    }
-                    disabled={false}
-                    invalid={errors[row.field] !== undefined}
-                    inputMode="numeric"
-                    onCommit={(value) => save({ [row.field]: value })}
-                    className="w-16 text-right tabular-nums"
-                  />
-                  <span className="text-xs text-subtle-foreground">k</span>
-                </div>
+                <Switch
+                  aria-label={`Use for this provider (${row.title})`}
+                  checked={enabled}
+                  onCheckedChange={(value) =>
+                    void save({ [row.enabled]: value })
+                  }
+                />
               }
             />
-          ))}
-        </SettingsList>
-      )}
+            {enabled && (
+              <>
+                <SettingsListItem
+                  title="Default context size"
+                  description="Thousands of tokens for new models. Leave empty to skip automatic additions."
+                  error={errors[row.field]}
+                  control={
+                    <div className="flex items-center gap-1.5">
+                      <TextField
+                        label={`${row.title} default context size`}
+                        saved={String(settings[row.field] ?? "")}
+                        disabled={false}
+                        invalid={errors[row.field] !== undefined}
+                        inputMode="numeric"
+                        onCommit={(value) => save({ [row.field]: value })}
+                        className="w-16 text-right tabular-nums"
+                      />
+                      <span className="text-xs text-subtle-foreground">k</span>
+                    </div>
+                  }
+                />
+                {row.provider === "claude-code" && (
+                  <SettingsListItem
+                    title="Endpoint"
+                    description="Leave empty for Anthropic. Use only a trusted gateway. It receives your credentials and prompts."
+                    error={errors.claudeEndpoint}
+                    control={
+                      <TextField
+                        label="Claude Code endpoint"
+                        saved={settings.claudeEndpoint}
+                        placeholder={ANTHROPIC_URL}
+                        disabled={false}
+                        invalid={errors.claudeEndpoint !== undefined}
+                        onCommit={(claudeEndpoint) => save({ claudeEndpoint })}
+                        className="w-full @min-[30rem]/settings-list:w-64"
+                      />
+                    }
+                  />
+                )}
+                <SettingsListItem
+                  leading={
+                    <StatusLight tone={route.routed ? "green" : "red"} />
+                  }
+                  title={route.message}
+                  description={
+                    row.provider === "codex" && codex.certPath
+                      ? `Certificate: ${codex.certPath}`
+                      : undefined
+                  }
+                />
+              </>
+            )}
+          </SettingsList>
+        );
+      })}
 
       <BiliConfigEditor />
 
@@ -525,12 +562,10 @@ function BiliConfigEditor() {
       title="bili config"
       description={
         <>
-          bili may guess a model&apos;s context window wrong. The plugin adds
-          each new model here with the default size above; change its{" "}
-          <code>context</code> to fix it. Models live under{" "}
-          <code>providers.&lt;route&gt;.models</code>:{" "}
-          <code>mitm://&lt;host&gt;</code> for Codex,{" "}
-          <code>https://&lt;host&gt;</code> for Claude Code. File:{" "}
+          Adjust a model&apos;s <code>context</code> under{" "}
+          <code>providers.&lt;route&gt;.models</code>. Codex uses{" "}
+          <code>mitm://&lt;host&gt;</code> and Claude Code uses its full
+          endpoint. After an endpoint change, update existing entries here.{" "}
           <code>{config.path}</code>
           {config.exists ? "" : " (not created yet)"}.
           {/* Only for an empty file: on a filled one a click rewrites it. */}
@@ -876,6 +911,7 @@ function OverviewPanel({ dismiss }: ExperimentalSidebarFooterDisclosureProps) {
 /** A text input that saves on blur or Enter and keeps a rejected draft. */
 function TextField({
   label,
+  placeholder,
   saved,
   disabled,
   invalid,
@@ -884,6 +920,7 @@ function TextField({
   onCommit,
 }: {
   label: string;
+  placeholder?: string;
   saved: string;
   disabled: boolean;
   invalid: boolean;
@@ -910,6 +947,7 @@ function TextField({
   return (
     <Input
       aria-label={label}
+      placeholder={placeholder}
       aria-invalid={invalid}
       value={disabled ? saved : (draft ?? saved)}
       disabled={disabled}
