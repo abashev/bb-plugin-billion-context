@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-billion-context",
-  "version": "0.1.0",
+  "version": "0.5.0",
   "description": "Start, stop, and watch a local billion-context (bili) proxy from bb settings, with live status and logs.",
   "license": "Apache-2.0",
   "author": "Alex Abashev",
@@ -43,6 +43,11 @@
     "category": "memory-and-context",
     "secondaryCategories": [
       "utilities"
+    ],
+    "screenshots": [
+      "./docs/settings.png",
+      "./docs/marketplace/context-meter.png",
+      "./docs/marketplace/overview-panel.png"
     ]
   },
   "scripts": {
