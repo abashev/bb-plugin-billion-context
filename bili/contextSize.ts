@@ -5,7 +5,7 @@
 // cost nothing.
 import {
   EMPTY_CONFIG_TEXT,
-  routeKeys,
+  codexRouteKey,
   withMissingContextSize,
 } from "./biliConfig.ts";
 import { readConfigText, writeConfigText } from "./biliConfigFile.ts";
@@ -16,6 +16,8 @@ export type ContextSizerOptions = {
    * provider is not supported or its default is empty.
    */
   defaultSize: (providerId: string) => number | null;
+  /** Includes any path prefix that bili omits from upstreamOrigin. */
+  claudeEndpoint: () => string | null;
   /** The thread's bili session; null before its first context usage event. */
   session: (threadId: string) => Promise<string | null>;
   /** bili's `GET /__bili/sessions`; null when bili does not answer. */
@@ -53,28 +55,28 @@ export class ContextSizer {
 
     const found = findSession(await options.sessions(), session);
     if (found === null) return;
-    const routes = routeKeys(found.upstreamOrigin);
-    if (routes.length === 0) return;
+    const route =
+      providerId === "claude-code"
+        ? options.claudeEndpoint()
+        : codexRouteKey(found.upstreamOrigin);
+    if (route === null) return;
     const edit = this.#writing.then(() =>
-      this.#add(routes, found.model, providerId),
+      this.#add(route, found.model, providerId),
     );
     this.#writing = edit;
     await edit;
   }
 
-  async #add(
-    routes: string[],
-    model: string,
-    providerId: string,
-  ): Promise<void> {
+  async #add(route: string, model: string, providerId: string): Promise<void> {
     const { log } = this.#options;
-    // Read again: the default may have been cleared meanwhile.
+    if (this.#options.defaultSize(providerId) === null) return;
+    const configPath = await this.#options.configPath();
+    // The provider may have been disabled while waiting for the file path.
     const size = this.#options.defaultSize(providerId);
     if (size === null) return;
-    const configPath = await this.#options.configPath();
     try {
       const text = readConfigText(configPath) ?? EMPTY_CONFIG_TEXT;
-      const edit = withMissingContextSize(text, routes, model, size);
+      const edit = withMissingContextSize(text, route, model, size);
       if (!edit.ok) {
         if (!this.#badFileLogged)
           log("warn", `Not updating ${configPath}: ${edit.message}`);
@@ -85,10 +87,7 @@ export class ContextSizer {
       writeConfigText(configPath, edit.text);
       this.#options.changed();
       await this.#options.reload();
-      log(
-        "info",
-        `Added ${model} to bili config (${routes.join(", ")}): ${size}`,
-      );
+      log("info", `Added ${model} to bili config (${route}): ${size}`);
     } catch (error) {
       log("warn", `Could not update ${configPath}: ${String(error)}`);
     }

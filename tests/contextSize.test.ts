@@ -48,11 +48,13 @@ function sizerFor(
     defaultSize?: (providerId: string) => number | null;
     session?: string | null;
     sessions?: unknown;
+    configPath?: () => Promise<string>;
   } = {},
 ) {
   const calls: Calls = { session: 0, sessions: 0, reload: 0, changed: 0 };
   const logs: string[] = [];
   const sizer = new ContextSizer({
+    claudeEndpoint: () => "https://api.anthropic.com",
     defaultSize:
       overrides.defaultSize ??
       ((id) => (id === "codex" ? CODEX_DEFAULT : null)),
@@ -71,7 +73,7 @@ function sizerFor(
     changed: () => {
       calls.changed += 1;
     },
-    configPath: async () => configPath,
+    configPath: overrides.configPath ?? (async () => configPath),
     log: (level, message) => logs.push(`${level}: ${message}`),
   });
   return { sizer, calls, logs };
@@ -81,17 +83,17 @@ const lunaUnder = (file: string, route: string): unknown =>
   JSON.parse(readFileSync(file, "utf8")).providers[route]?.models["gpt-6-luna"]
     ?.context;
 
-test("a new model gets the provider's default under both routes", async () => {
+test("a new model gets the provider's default only under its provider route", async () => {
   const file = tempConfig('{ "providers": {}, "passthrough": false }');
   const { sizer, calls, logs } = sizerFor(file);
   await sizer.onIdle("thr_a", "codex");
   assert.equal(lunaUnder(file, "mitm://chatgpt.com"), CODEX_DEFAULT);
-  assert.equal(lunaUnder(file, "https://chatgpt.com"), CODEX_DEFAULT);
+  assert.equal(lunaUnder(file, "https://chatgpt.com"), undefined);
   assert.equal(JSON.parse(readFileSync(file, "utf8")).passthrough, false);
   assert.equal(calls.reload, 1);
   assert.equal(calls.changed, 1);
   assert.deepEqual(logs, [
-    "info: Added gpt-6-luna to bili config (mitm://chatgpt.com, https://chatgpt.com): 230000",
+    "info: Added gpt-6-luna to bili config (mitm://chatgpt.com): 230000",
   ]);
 });
 
@@ -140,7 +142,7 @@ test("an empty default or another provider reads nothing; the thread stays unche
   assert.deepEqual(calls, { session: 0, sessions: 0, reload: 0, changed: 0 });
   size = 128000;
   await sizer.onIdle("thr_a", "codex");
-  assert.equal(lunaUnder(file, "https://chatgpt.com"), 128000);
+  assert.equal(lunaUnder(file, "mitm://chatgpt.com"), 128000);
 });
 
 test("a thread without a bili session yet is tried again next turn", async () => {
@@ -288,7 +290,7 @@ test("the Claude Code default applies to Claude Code threads", async () => {
   });
   try {
     await idle("claude-code");
-    assert.equal(lunaUnder(file, "https://chatgpt.com"), 64000);
+    assert.equal(lunaUnder(file, "https://api.anthropic.com"), 64000);
   } finally {
     await harness.lifecycle.dispose();
   }
@@ -402,4 +404,59 @@ test("editor save works with bili stopped", async () => {
   } finally {
     await harness.lifecycle.dispose();
   }
+});
+
+test("Claude uses the full configured endpoint and never migrates old entries", async (t) => {
+  const port = await freePort();
+  await listenBili(port);
+  const old = { models: { old: { context: 99 } } };
+  const file = tempConfig(
+    JSON.stringify({ providers: { "https://api.anthropic.com": old } }),
+  );
+  const { harness, idle } = await loadPlugin(port, file, {
+    claudeEndpoint: "https://gateway.test:4433/org/anthropic/",
+  });
+  t.after(() => harness.lifecycle.dispose());
+  await idle("claude-code");
+  await harness.behavior.callRpc("saveSettings", {
+    claudeEndpoint: "https://new.test",
+  });
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).providers, {
+    "https://api.anthropic.com": old,
+    "https://gateway.test:4433/org/anthropic": {
+      models: { "gpt-6-luna": { context: 400000 } },
+    },
+  });
+});
+
+test("disabled providers skip additions and can be re-enabled", async (t) => {
+  const port = await freePort();
+  const seen = await listenBili(port);
+  const file = tempConfig();
+  const { harness, idle } = await loadPlugin(port, file, {
+    claudeEnabled: false,
+    codexEnabled: false,
+  });
+  t.after(() => harness.lifecycle.dispose());
+  await idle("codex");
+  await idle("claude-code");
+  assert.deepEqual(seen, []);
+  await harness.behavior.callRpc("saveSettings", { claudeEnabled: true });
+  await idle("claude-code");
+  assert.equal(lunaUnder(file, "https://api.anthropic.com"), 400000);
+});
+
+test("disabling a provider during config lookup cancels its pending write", async () => {
+  const file = tempConfig();
+  let enabled = true;
+  const { sizer, calls } = sizerFor(file, {
+    defaultSize: () => (enabled ? CODEX_DEFAULT : null),
+    configPath: async () => {
+      enabled = false;
+      return file;
+    },
+  });
+  await sizer.onIdle("thr_a", "codex");
+  assert.equal(calls.reload, 0);
+  assert.throws(() => statSync(file));
 });

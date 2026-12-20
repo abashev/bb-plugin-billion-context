@@ -8,7 +8,7 @@ import {
   checkConfigText,
   insertExample,
   isEmptyConfig,
-  routeKeys,
+  codexRouteKey,
   withMissingContextSize,
 } from "../bili/biliConfig.ts";
 import {
@@ -18,19 +18,19 @@ import {
   writeConfigText,
 } from "../bili/biliConfigFile.ts";
 
-const CODEX_ROUTES = ["mitm://chatgpt.com", "https://chatgpt.com"];
+const CODEX_ROUTE = "mitm://chatgpt.com";
 
-test("route keys cover both ways traffic reaches bili", () => {
-  assert.deepEqual(routeKeys("https://chatgpt.com"), CODEX_ROUTES);
-  assert.deepEqual(routeKeys("https://api.example.com:8443/v1"), [
+test("the Codex route uses only the session host and port", () => {
+  assert.equal(codexRouteKey("https://chatgpt.com"), CODEX_ROUTE);
+  assert.equal(
+    codexRouteKey("https://api.example.com:8443/v1"),
     "mitm://api.example.com:8443",
-    "https://api.example.com:8443",
-  ]);
-  assert.deepEqual(routeKeys("not a url"), []);
-  assert.deepEqual(routeKeys(""), []);
+  );
+  assert.equal(codexRouteKey("not a url"), null);
+  assert.equal(codexRouteKey(""), null);
 });
 
-test("adds the size under both routes and keeps everything else", () => {
+test("adds the size only under the selected route and keeps everything else", () => {
   const before = JSON.stringify({
     compress: { maxContextLimit: 150000 },
     providers: {
@@ -42,7 +42,7 @@ test("adds the size under both routes and keeps everything else", () => {
   });
   const result = withMissingContextSize(
     before,
-    CODEX_ROUTES,
+    CODEX_ROUTE,
     "gpt-6-sol",
     258400,
   );
@@ -58,13 +58,12 @@ test("adds the size under both routes and keeps everything else", () => {
           "gpt-6-sol": { context: 258400 },
         },
       },
-      "https://chatgpt.com": { models: { "gpt-6-sol": { context: 258400 } } },
     },
   });
   assert.ok(result.text.endsWith("}\n"));
 });
 
-test("never changes an existing size, only fills the missing route", () => {
+test("never changes an existing size", () => {
   const before = JSON.stringify({
     providers: {
       "https://api.anthropic.com": {
@@ -74,46 +73,31 @@ test("never changes an existing size, only fills the missing route", () => {
   });
   const result = withMissingContextSize(
     before,
-    ["mitm://api.anthropic.com", "https://api.anthropic.com"],
+    "https://api.anthropic.com",
     "claude-opus-5-5",
     400000,
   );
   assert.ok(result.ok);
-  assert.equal(result.changed, true);
-  assert.deepEqual(JSON.parse(result.text).providers, {
-    "https://api.anthropic.com": {
-      models: { "claude-opus-5-5": { context: 200000, output: 64000 } },
-    },
-    "mitm://api.anthropic.com": {
-      models: { "claude-opus-5-5": { context: 400000 } },
-    },
-  });
-  const again = withMissingContextSize(
-    result.text,
-    ["mitm://api.anthropic.com", "https://api.anthropic.com"],
-    "claude-opus-5-5",
-    1,
-  );
-  assert.deepEqual(again, { ok: true, changed: false, text: result.text });
+  assert.deepEqual(result, { ok: true, changed: false, text: before });
 });
 
 test("leaves the text alone when every size already matches", () => {
-  const once = withMissingContextSize(EMPTY_CONFIG_TEXT, CODEX_ROUTES, "m", 5);
+  const once = withMissingContextSize(EMPTY_CONFIG_TEXT, CODEX_ROUTE, "m", 5);
   assert.ok(once.ok);
-  const twice = withMissingContextSize(once.text, CODEX_ROUTES, "m", 5);
+  const twice = withMissingContextSize(once.text, CODEX_ROUTE, "m", 5);
   assert.deepEqual(twice, { ok: true, changed: false, text: once.text });
 });
 
 test("refuses comments, bad JSON and non-object values on the way", () => {
   const commented = '{ // mine\n "providers": {} }';
-  const result = withMissingContextSize(commented, CODEX_ROUTES, "m", 5);
+  const result = withMissingContextSize(commented, CODEX_ROUTE, "m", 5);
   assert.equal(result.ok, false);
   assert.equal(checkConfigText("[]").ok, false);
   assert.equal(checkConfigText("{").ok, false);
   const stringRoute = JSON.stringify({
     providers: { "mitm://chatgpt.com": "http://proxy" },
   });
-  const blocked = withMissingContextSize(stringRoute, CODEX_ROUTES, "m", 5);
+  const blocked = withMissingContextSize(stringRoute, CODEX_ROUTE, "m", 5);
   assert.equal(blocked.ok, false);
 });
 

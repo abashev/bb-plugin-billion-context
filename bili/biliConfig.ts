@@ -1,11 +1,5 @@
 // bili's config file as text: context size declarations and the example the
 // settings page inserts. No Node imports, so the settings page can use it.
-//
-// bili looks a model's window up under the route its traffic came through:
-// `mitm://<host>` for login clients behind HTTPS_PROXY (Codex),
-// `https://<host>` for `/bili/<url>` traffic (Claude Code). Nothing in a
-// session says which one it was, so sizes go under both; bili never mixes
-// the two.
 
 type JsonObject = Record<string, unknown>;
 
@@ -30,15 +24,10 @@ const EXAMPLE_PROVIDERS: Record<string, Record<string, number>> = {
   },
 };
 
-/** Both route keys bili may look a session's model up under. */
-export function routeKeys(upstreamOrigin: string): string[] {
-  let host: string;
-  try {
-    host = new URL(upstreamOrigin).host;
-  } catch {
-    return [];
-  }
-  return host === "" ? [] : [`mitm://${host}`, `https://${host}`];
+/** Codex uses bili's HTTPS proxy. Its model key includes only the host and port. */
+export function codexRouteKey(upstreamOrigin: string): string | null {
+  const host = URL.parse(upstreamOrigin)?.host;
+  return host ? `mitm://${host}` : null;
 }
 
 /**
@@ -57,36 +46,27 @@ export function checkConfigText(text: string): ConfigCheck {
     : { ok: false, message: "the top level must be a JSON object" };
 }
 
-/**
- * Adds `providers[route].models[model].context` under every route where the
- * model has none, keeping everything else; an existing value is never
- * changed. `changed` is false when nothing was missing.
- */
+/** Fill only a missing context on this provider's route. */
 export function withMissingContextSize(
   text: string,
-  routes: readonly string[],
+  route: string,
   model: string,
   size: number,
 ): ContextSizeEdit {
   const check = checkConfigText(text);
   if (!check.ok) return check;
-  const config = check.config;
-  let changed = false;
-  for (const route of routes) {
-    const entry = descend(config, ["providers", route, "models", model]);
-    if (entry === null)
-      return {
-        ok: false,
-        message: `${route} → ${model}: a value on the way is not an object`,
-      };
-    if (entry.context !== undefined) continue;
-    entry.context = size;
-    changed = true;
-  }
+  const entry = descend(check.config, ["providers", route, "models", model]);
+  if (entry === null)
+    return {
+      ok: false,
+      message: `${route} → ${model}: a value on the way is not an object`,
+    };
+  if (entry.context !== undefined) return { ok: true, changed: false, text };
+  entry.context = size;
   return {
     ok: true,
-    changed,
-    text: changed ? `${JSON.stringify(config, null, 2)}\n` : text,
+    changed: true,
+    text: `${JSON.stringify(check.config, null, 2)}\n`,
   };
 }
 

@@ -417,13 +417,13 @@ export function createPlugin(options: PluginOptions) {
         BILI_CONFIG_TIMEOUT_MS,
       );
     const sizer = new ContextSizer({
+      claudeEndpoint: () => claudeUpstream(settings),
       defaultSize: (providerId) => {
+        if (!providerEnabled(settings, providerId)) return null;
         const thousands =
           providerId === "codex"
             ? settings.codexContextSize
-            : providerId === "claude-code"
-              ? settings.claudeContextSize
-              : null;
+            : settings.claudeContextSize;
         return thousands === null ? null : thousands * 1000;
       },
       session: biliSession,

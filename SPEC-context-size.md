@@ -55,11 +55,11 @@ table, as described above. See [SPEC.md](SPEC.md),
   **Insert example** while the file is empty, editor, **Cancel**,
   **Save**), always shown.
 
-### Adding models (always on, no switch)
+### Adding models for enabled providers
 
 - The plugin server listens to bb's `thread.idle` event (a turn finished).
   For a thread it has not checked yet whose provider is `codex` or
-  `claude-code` with a non-empty default, it reads the thread's latest
+  `claude-code` with routing enabled and a non-empty default, it reads the thread's latest
   `thread/contextWindowUsage/updated` event for `providerThreadId` (the
   bili session id). No such event yet: the thread stays unchecked and is
   tried on its next answer.
@@ -67,13 +67,13 @@ table, as described above. See [SPEC.md](SPEC.md),
   or file access for this feature. The checked list lives in memory for
   the plugin's lifetime.
 - The plugin asks bili for the session's `model` and
-  `upstreamOrigin` (one `GET /__bili/sessions`), builds the two route keys
-  `mitm://<host>` and `https://<host>` (see Decisions), and for each key
+  `upstreamOrigin` (one `GET /__bili/sessions`). It chooses one route
+  key from the provider (see Decisions). Only for that route,
   where `providers[route].models[model]` has no `context` it adds
   `context: <default>`. An existing value is never changed, whatever it is.
 - If anything was added it writes the file (other keys kept, atomic
   write), calls `POST /__bili/config/reload`, and logs one line:
-  `Added gpt-6-luna to bili config (mitm://chatgpt.com, https://chatgpt.com): 230000`.
+  `Added gpt-6-luna to bili config (mitm://chatgpt.com): 230000`.
 - The first turn of a model bili has not seen is still sized by bili's
   guess; requests after the reload use the file.
 - If the file is not valid strict JSON (for example the user added
@@ -116,12 +116,11 @@ table, as described above. See [SPEC.md](SPEC.md),
 
 1. With bili running, a new Codex thread whose model is not in the file
    ends up with `context: 230000` (the Codex default 230k) for that model
-   under `mitm://chatgpt.com` and `https://chatgpt.com` after its first
+   under `mitm://chatgpt.com` after its first
    turn; bili's `contextLimit` for the session becomes 230000 on the next
    request.
 2. Same for a Claude Code thread with a new model: the Claude default
-   (400k → 400000) under `mitm://api.anthropic.com` and
-   `https://api.anthropic.com`.
+   (400k → 400000) under the configured endpoint (default `https://api.anthropic.com`).
 3. A model already in the file keeps its value, even when it differs from
    the default; the file is not written and bili is not reloaded.
 4. Other keys and values in the file stay unchanged after an addition.
@@ -166,19 +165,18 @@ table, as described above. See [SPEC.md](SPEC.md),
 
 ## Decisions
 
-1. **Route key: both schemes.** Checked by hand on 2026-12-19 with bili
+1. **One route per provider.** Checked by hand on 2026-12-19 with bili
    0.1.219: a Codex request through `HTTPS_PROXY` picked up the size only
    under `mitm://chatgpt.com` (`https://chatgpt.com` left it at 1050000);
    Claude Code through `/bili/https://api.anthropic.com` picked it up under
    `https://api.anthropic.com` (`windowSource: configured`, 1000000).
-   bili's session data does not say which way a request came, so automatic
-   mode writes the model under both `mitm://<host>` and `https://<host>` of
-   the session's `upstreamOrigin`. The two keys never overlap in bili, so
-   the extra one is harmless.
+   Follow [provider routing](SPEC-provider-routing.md). Codex uses the
+   session host and port under `mitm://`. Claude Code uses the effective
+   upstream URL including any path prefix. Existing keys stay in the file
+   until the user edits them.
 2. **Add only.** The plugin adds a missing model once, with the
    provider's default, and never changes an existing value; corrections
    are the user's, in the editor. (Revision 1 wrote the size bb reported
    and overwrote; dropped because bb reports it only after the first turn
    and the user wants a predictable file.)
-3. **No switch.** Leaving a provider's default empty turns additions off
-   for it.
+3. **Switches.** Disabling a provider or clearing its default stops additions.
