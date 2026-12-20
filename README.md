@@ -34,6 +34,8 @@ billion-context
 [quickstart](https://github.com/ranxianglei/billion-context#quickstart); the
 section links there too.
 
+![Billion Context settings: status of bili and Codex routing, address, logging level, automatic start, context meter and default context sizes](docs/settings.png)
+
 | Status             | Meaning                                                    | Start | Stop |
 | ------------------ | ---------------------------------------------------------- | ----- | ---- |
 | Stopped            | Nothing listens on the address.                            | on    | off  |
@@ -96,6 +98,8 @@ session is the provider thread id bb records on the thread's context usage
 events. A thread bili does not know, a stopped bili, or **Show context meter**
 off shows no meter. See [SPEC-context-meter.md](SPEC-context-meter.md).
 
+![Context meter above the composer: one bar per request against bili's 400k limit, a fold in red](docs/context-meter.png)
+
 ### Context sizes
 
 bili sometimes guesses a model's context window wrong: Codex models get
@@ -137,6 +141,8 @@ full page. The panel never starts or stops bili.
 Host and port are locked while the plugin's bili runs. Start runs
 `bili start --host <host> --port <port> [--debug]`; Stop sends SIGTERM to that
 process only, then SIGKILL if it does not exit within 5 seconds.
+
+![Billion Context panel in the sidebar footer with the bili dashboard's overview cards](docs/overview-panel.png)
 
 ### Codex threads
 

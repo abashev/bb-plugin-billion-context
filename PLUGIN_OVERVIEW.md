@@ -24,6 +24,12 @@ terminal, and see at a glance whether the proxy your agents talk to is up.
   model bili's config file does not have yet, with the default size you set
   for Codex or Claude Code; you fix sizes in the file's editor in settings.
 
+![Billion Context settings: status of bili and Codex routing, address, logging level, automatic start, context meter and default context sizes](https://raw.githubusercontent.com/abashev/bb-plugin-billion-context/master/docs/settings.png)
+
+![Billion Context panel in the sidebar footer with the bili dashboard's overview cards](https://raw.githubusercontent.com/abashev/bb-plugin-billion-context/master/docs/overview-panel.png)
+
+![Context meter above the composer: one bar per request against bili's 400k limit, a fold in red](https://raw.githubusercontent.com/abashev/bb-plugin-billion-context/master/docs/context-meter.png)
+
 ## Before you start
 
 Install billion-context so that `bili` is on your PATH (`bili --version`
