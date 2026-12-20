@@ -54,6 +54,7 @@ async function loadPlugin(
   port: number,
   install: ReturnType<typeof fakeBiliInstall>,
   overrides: Partial<PluginOptions> = {},
+  stored: Record<string, unknown> = {},
 ) {
   const factory = createPlugin({
     ...fakeBiliOptions({ XDG_DATA_HOME: install.xdgDataHome }),
@@ -73,7 +74,7 @@ async function loadPlugin(
       },
     },
   });
-  await host.bb.storage.kv.set("settings", settingsFor(port));
+  await host.bb.storage.kv.set("settings", { ...settingsFor(port), ...stored });
   await factory(host.bb);
   const { harness } = host;
   const call = async <T = View>(method: string, input: unknown = null) =>
@@ -88,7 +89,18 @@ async function loadPlugin(
     Promise.resolve(resolveEnv({ hostId, threadId: "thr_1", projectId: null }));
   const health = async (hostId = LOCAL_HOST_ID) =>
     (await resolveHealth({ hostId }))?.statusMessage;
-  return { harness, call, env, health };
+  const claude = (hostId = LOCAL_HOST_ID) =>
+    Promise.resolve(
+      providerEnvResolvers.get("claude-code")!({
+        hostId,
+        threadId: "thr_1",
+        projectId: null,
+      }),
+    );
+  const claudeHealth = async (hostId = LOCAL_HOST_ID) =>
+    (await providerEnvHealthResolvers.get("claude-code")!({ hostId }))
+      ?.statusMessage;
+  return { harness, call, env, health, claude, claudeHealth };
 }
 
 test("a healthy bili on the saved address routes Codex through it", async () => {
@@ -224,15 +236,21 @@ test("the origin is the probed address even if settings change meanwhile", async
   }
 });
 
-test("only the Codex provider gets an environment", async () => {
+test("only Codex and Claude Code get an environment", async () => {
   const port = await freePort();
   const install = fakeBiliInstall();
   const { harness } = await loadPlugin(port, install);
   try {
     const { providerEnvResolvers, providerEnvHealthResolvers } =
       harness.inspection.registrations;
-    assert.deepEqual([...providerEnvResolvers.keys()], ["codex"]);
-    assert.deepEqual([...providerEnvHealthResolvers.keys()], ["codex"]);
+    assert.deepEqual(
+      [...providerEnvResolvers.keys()],
+      ["codex", "claude-code"],
+    );
+    assert.deepEqual(
+      [...providerEnvHealthResolvers.keys()],
+      ["codex", "claude-code"],
+    );
   } finally {
     await harness.lifecycle.dispose();
     install.cleanup();
@@ -259,4 +277,88 @@ test("the settings view says whether Codex is routed", async () => {
     await harness.lifecycle.dispose();
     install.cleanup();
   }
+});
+
+test("Claude routes without a CA, preserves path prefixes and clears the override", async (t) => {
+  const port = await freePort();
+  const install = fakeBiliInstall({ withCert: false });
+  t.after(install.cleanup);
+  const { harness, call, env, claude, claudeHealth } = await loadPlugin(
+    port,
+    install,
+  );
+  t.after(() => harness.lifecycle.dispose());
+  assert.deepEqual(await claude(), []);
+  assert.match((await claudeHealth()) ?? "", /not running/);
+  const bili = await listenExternalBili(port);
+  t.after(() => close(bili));
+  assert.deepEqual(await env(), []);
+  assert.deepEqual(await claude("remote"), []);
+  assert.equal(await claudeHealth("remote"), undefined);
+  const origin = `http://${HOST}:${port}`;
+  assert.equal(await claudeHealth(), `Claude Code → bili at ${origin}`);
+  for (const claudeEndpoint of ["", "https://gateway.test:8443/claude/", ""]) {
+    await call("saveSettings", { claudeEndpoint });
+    assert.deepEqual(
+      (await claude()).map(({ name, value }) => [name, value]),
+      [
+        [
+          "ANTHROPIC_BASE_URL",
+          `${origin}/bili/${claudeEndpoint.slice(0, -1) || "https://api.anthropic.com"}`,
+        ],
+        ["DISABLE_AUTO_COMPACT", "1"],
+      ],
+    );
+    assert.equal((await call("refresh")).claude.routed, true);
+  }
+});
+
+test("provider switches independently gate environment, view and health", async (t) => {
+  const port = await freePort();
+  const install = fakeBiliInstall();
+  t.after(install.cleanup);
+  const bili = await listenExternalBili(port);
+  t.after(() => close(bili));
+  const { harness, call, env, health, claude, claudeHealth } = await loadPlugin(
+    port,
+    install,
+  );
+  t.after(() => harness.lifecycle.dispose());
+  const codex = await env();
+  for (const codexEnabled of [false, true])
+    for (const claudeEnabled of [false, true]) {
+      await call("saveSettings", {
+        codexEnabled,
+        claudeEnabled,
+        claudeEndpoint: "https://gateway.test",
+      });
+      const view = await call("refresh");
+      assert.equal(view.codex.routed, codexEnabled);
+      assert.equal(view.claude.routed, claudeEnabled);
+      assert.deepEqual(await env(), codexEnabled ? codex : []);
+      assert.equal((await claude()).length, claudeEnabled ? 2 : 0);
+      assert.equal(!!(await health()), codexEnabled);
+      assert.equal(!!(await claudeHealth()), claudeEnabled);
+    }
+});
+
+test("a broken stored override blocks only Claude without exposing credentials", async (t) => {
+  const port = await freePort();
+  const install = fakeBiliInstall();
+  t.after(install.cleanup);
+  const bili = await listenExternalBili(port);
+  t.after(() => close(bili));
+  const { harness, call, claude, env, claudeHealth } = await loadPlugin(
+    port,
+    install,
+    {},
+    { claudeEndpoint: "https://secret@gateway.test" },
+  );
+  t.after(() => harness.lifecycle.dispose());
+  assert.deepEqual(await claude(), []);
+  assert.equal((await env()).length, 4);
+  assert.match((await claudeHealth()) ?? "", /endpoint/);
+  assert.doesNotMatch(JSON.stringify(await call("refresh")), /secret/);
+  await call("saveSettings", { claudeEndpoint: "" });
+  assert.equal((await claude()).length, 2);
 });

@@ -13,7 +13,6 @@ import {
   findExecutable,
   locateBiliCerts,
 } from "./bili/codexEnv.ts";
-import type { BiliCerts } from "./bili/codexEnv.ts";
 import { EMPTY_CONFIG_TEXT, checkConfigText } from "./bili/biliConfig.ts";
 import {
   biliConfigPath,
@@ -32,6 +31,8 @@ import type { ControllerOptions, ServerSnapshot } from "./bili/controller.ts";
 import {
   LOG_LEVELS,
   applySettingsEdit,
+  claudeUpstream,
+  providerEnabled,
   parseStoredSettings,
 } from "./bili/settings.ts";
 import type {
@@ -85,6 +86,7 @@ const viewSchema = z.object({
     logsAvailable: z.boolean(),
     logs: z.array(z.object({ id: z.number(), text: z.string() })),
   }),
+  claude: z.object({ routed: z.boolean(), message: z.string() }),
   codex: z.object({
     routed: z.boolean(),
     message: z.string(),
@@ -231,8 +233,9 @@ const BILI_CONFIG_PATH_TIMEOUT_MS = 2000;
 
 const CONTEXT_USAGE_EVENT = "thread/contextWindowUsage/updated";
 
-const CODEX_PROVIDER = "codex";
-const CODEX_PROBE_TIMEOUT_MS = 1000;
+type Provider = (typeof CONTEXT_PROVIDERS)[number];
+const PROVIDER_NAMES = { codex: "Codex", "claude-code": "Claude Code" };
+const PROVIDER_PROBE_TIMEOUT_MS = 1000;
 
 export type PluginOptions = Pick<ControllerOptions, "command" | "commandArgs"> &
   Partial<Omit<ControllerOptions, "command" | "commandArgs" | "onChange">> & {
@@ -241,13 +244,6 @@ export type PluginOptions = Pick<ControllerOptions, "command" | "commandArgs"> &
     /** How often automatic start checks the address; 10 s by default. */
     watchIntervalMs?: number;
   };
-
-/** Whether Codex gets the bili variables, and why not when it does not. */
-type CodexRoute =
-  | { routed: true; origin: string; certs: BiliCerts }
-  | { routed: false; reason: string; certs: BiliCerts | null };
-
-type Address = Pick<Settings, "host" | "port">;
 
 /** Builds the plugin factory; tests pass a fake bili executable. */
 export function createPlugin(options: PluginOptions) {
@@ -280,25 +276,58 @@ export function createPlugin(options: PluginOptions) {
       intervalMs: options.watchIntervalMs,
     });
 
-    // The certificate can appear after load (bili creates it on first run),
-    // so its presence is checked every time.
-    const routeFor = (healthy: boolean, address: Address): CodexRoute => {
+    function routeFor(
+      provider: Provider,
+      healthy: boolean,
+      snapshot: Settings,
+    ) {
+      if (!providerEnabled(snapshot, provider))
+        return { routed: false as const, reason: "disabled in settings" };
+      const upstream =
+        provider === "claude-code" ? claudeUpstream(snapshot) : null;
+      if (provider === "claude-code" && !upstream)
+        return {
+          routed: false as const,
+          reason: "correct or clear the Claude Code endpoint",
+        };
       if (!healthy)
-        return { routed: false, reason: "bili is not running", certs };
+        return { routed: false as const, reason: "bili is not running" };
+      const origin = proxyOrigin(snapshot.host, snapshot.port);
+      if (upstream) {
+        const reason = `billion-context proxy at ${origin}`;
+        return {
+          routed: true as const,
+          origin,
+          entries: [
+            {
+              name: "ANTHROPIC_BASE_URL",
+              value: `${origin}/bili/${upstream}`,
+              reason,
+              recordValue: false,
+            },
+            {
+              name: "DISABLE_AUTO_COMPACT",
+              value: "1",
+              reason,
+              recordValue: true,
+            },
+          ],
+        };
+      }
+      // bili can create the certificate after plugin load.
       if (certs === null)
-        return { routed: false, reason: "bili is not on PATH", certs };
+        return { routed: false as const, reason: "bili is not on PATH" };
       if (!existsSync(certs.combinedCa))
         return {
-          routed: false,
+          routed: false as const,
           reason: `no certificate at ${certs.combinedCa}`,
-          certs,
         };
       return {
-        routed: true,
-        origin: proxyOrigin(address.host, address.port),
-        certs,
+        routed: true as const,
+        origin,
+        entries: codexEnvEntries(origin, certs),
       };
-    };
+    }
 
     const localHostId = memoizeUntilSuccess(async () => {
       const config = await bb.sdk.system.config();
@@ -309,32 +338,39 @@ export function createPlugin(options: PluginOptions) {
      * Asks the address itself, so an externally started bili counts too.
      * Null for another machine: bili runs only on the bb server's own one.
      */
-    const codexRoute = async (hostId: string): Promise<CodexRoute | null> => {
+    const localRoute = async (provider: Provider, hostId: string) => {
+      const snapshot = settings;
+      if (!providerEnabled(snapshot, provider)) return null;
       const local = await localHostId().catch(() => null);
       if (local === null || local !== hostId) return null;
-      // Probe and origin use the same address even if settings change
-      // while the probe is in flight.
-      const address = { host: settings.host, port: settings.port };
       const result = await probe(
-        address.host,
-        address.port,
-        options.probeTimeoutMs ?? CODEX_PROBE_TIMEOUT_MS,
+        snapshot.host,
+        snapshot.port,
+        options.probeTimeoutMs ?? PROVIDER_PROBE_TIMEOUT_MS,
       );
-      return routeFor(result.kind === "healthy", address);
+      return routeFor(provider, result.kind === "healthy", snapshot);
     };
 
     const view = (server: ServerSnapshot = controller.snapshot()): View => {
-      const route = routeFor(server.state.status === "running", settings);
+      const status = (provider: Provider) => {
+        const route = routeFor(
+          provider,
+          server.state.status === "running",
+          settings,
+        );
+        const name = PROVIDER_NAMES[provider];
+        return {
+          routed: route.routed,
+          message: route.routed
+            ? `New local ${name} processes use bili at ${route.origin}.`
+            : `${name} uses its own settings and endpoint because bili routing is unavailable (${route.reason}).`,
+        };
+      };
       return {
         settings,
         server,
-        codex: {
-          routed: route.routed,
-          message: route.routed
-            ? `New Codex threads go through bili at ${route.origin}.`
-            : `Codex is not routed through bili: ${route.reason}.`,
-          certPath: route.certs?.combinedCa ?? null,
-        },
+        codex: { ...status("codex"), certPath: certs?.combinedCa ?? null },
+        claude: status("claude-code"),
       };
     };
 
@@ -542,27 +578,25 @@ export function createPlugin(options: PluginOptions) {
       },
     });
 
-    bb.providers.experimental_contributeEnv(CODEX_PROVIDER, async (context) => {
-      const route = await codexRoute(context.hostId);
-      return route?.routed ? codexEnvEntries(route.origin, route.certs) : [];
-    });
-
-    bb.providers.experimental_contributeEnvHealth(
-      CODEX_PROVIDER,
-      async (context) => {
-        const route = await codexRoute(context.hostId);
-        if (route === null) return null;
-        return route.routed
-          ? {
-              label: "billion-context",
-              statusMessage: `Codex \u2192 bili at ${route.origin}`,
-            }
-          : {
-              label: "billion-context",
-              statusMessage: `Not routed through bili: ${route.reason}`,
-            };
-      },
-    );
+    for (const provider of CONTEXT_PROVIDERS) {
+      bb.providers.experimental_contributeEnv(provider, async ({ hostId }) => {
+        const route = await localRoute(provider, hostId);
+        return route?.routed ? route.entries : [];
+      });
+      bb.providers.experimental_contributeEnvHealth(
+        provider,
+        async ({ hostId }) => {
+          const route = await localRoute(provider, hostId);
+          if (route === null) return null;
+          return {
+            label: "billion-context",
+            statusMessage: route.routed
+              ? `${PROVIDER_NAMES[provider]} → bili at ${route.origin}`
+              : `Not routed through bili: ${route.reason}. Using the client's own settings and endpoint.`,
+          };
+        },
+      );
+    }
 
     bb.events.on("thread.idle", ({ thread }) =>
       sizer.onIdle(thread.id, thread.providerId),
