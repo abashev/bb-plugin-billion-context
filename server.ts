@@ -191,7 +191,7 @@ export const rpcContract = defineRpcContract({
    */
   getMeter: {
     input: z.object({ threadId: z.string() }),
-    output: meterSchema.nullable(),
+    output: meterSchema.extend({ providerId: z.string() }).nullable(),
   },
   /** The limit and a new bar when bili has a reading newer than `since`. */
   getMeterUpdate: {
@@ -394,6 +394,18 @@ export function createPlugin(options: PluginOptions) {
       }
     }
 
+    function meterEnabled(config: Settings, provider: string) {
+      return config.showMeter && providerEnabled(config, provider);
+    }
+
+    async function meterSession(threadId: string) {
+      if (!settings.showMeter) return null;
+      const thread = await bb.sdk.threads.get({ threadId }).catch(() => null);
+      if (!thread || !meterEnabled(settings, thread.providerId)) return null;
+      const session = await biliSession(threadId);
+      return session ? { session, providerId: thread.providerId } : null;
+    }
+
     const computedConfigPath = biliConfigPath(env);
     /**
      * The file bili reads: what a running bili reports, so a bili started
@@ -464,8 +476,10 @@ export function createPlugin(options: PluginOptions) {
         throw error;
       }
       publish.run();
-      if (next.showMeter !== previous.showMeter)
-        void bb.realtime.publish(METER_CHANNEL, null);
+      const changed = CONTEXT_PROVIDERS.filter(
+        (id) => meterEnabled(previous, id) !== meterEnabled(next, id),
+      );
+      if (changed.length) bb.realtime.publish(METER_CHANNEL, changed);
       const turnedOn = next.autoStart && !previous.autoStart;
       if (turnedOn || addressChanged) {
         // The watch starts bili at a free address; otherwise just check it.
@@ -496,10 +510,11 @@ export function createPlugin(options: PluginOptions) {
         };
       },
       getMeter: async ({ threadId }) => {
-        const session = settings.showMeter ? await biliSession(threadId) : null;
-        if (session === null) return null;
+        const target = await meterSession(threadId);
+        if (!target) return null;
+        const { session, providerId } = target;
         const { host, port } = settings;
-        return meterFromDetail(
+        const meter = meterFromDetail(
           await getJson(
             host,
             port,
@@ -507,12 +522,16 @@ export function createPlugin(options: PluginOptions) {
             METER_HISTORY_TIMEOUT_MS,
           ),
         );
+        return meter && meterEnabled(settings, providerId)
+          ? { ...meter, providerId }
+          : null;
       },
       getMeterUpdate: async ({ threadId, since }) => {
-        const session = settings.showMeter ? await biliSession(threadId) : null;
-        if (session === null) return null;
+        const target = await meterSession(threadId);
+        if (!target) return null;
+        const { session, providerId } = target;
         const { host, port } = settings;
-        return barFromStatus(
+        const update = barFromStatus(
           await getJson(
             host,
             port,
@@ -521,6 +540,7 @@ export function createPlugin(options: PluginOptions) {
           ),
           since,
         );
+        return meterEnabled(settings, providerId) ? update : null;
       },
       getContextProviders: async () => {
         try {

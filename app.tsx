@@ -632,55 +632,73 @@ function ContextMeter() {
   const rpc = useRpc<typeof rpcContract>();
   const sdk = useSdk();
   const [meter, setMeter] = useState<Meter | null>(null);
-  const shown = useRef<Meter | null>(null);
-  const queue = useRef<Promise<void>>(Promise.resolve());
+  const reloadMeter = useRef<(providers: unknown) => void>(() => {});
 
   useEffect(() => {
     if (threadId === null) return;
-    let active = true;
-    const show = (next: Meter | null) => {
-      if (!active) return;
-      shown.current = next;
-      setMeter(next);
+    let providerId: string | undefined;
+    let shown: Meter | null = null;
+    let generation = 0;
+    let queue = Promise.resolve();
+    // Discard pending work on a switch change, even during a history load.
+    const enqueue = (history: boolean) => {
+      const current = generation;
+      queue = queue
+        .then(async () => {
+          if (current !== generation) return;
+          if (!history && shown) {
+            const update = await rpc.call("getMeterUpdate", {
+              threadId,
+              since: shown.bars.at(-1)?.at ?? null,
+            });
+            if (current !== generation || !update) return;
+            if (!missedRequests(shown, update)) {
+              shown = extendMeter(shown, update);
+              setMeter(shown);
+              return;
+            }
+          }
+          const result = await rpc.call("getMeter", { threadId });
+          if (current !== generation) return;
+          if (result) providerId = result.providerId;
+          shown = result;
+          setMeter(result);
+        })
+        .catch(() => {});
     };
-    // One call at a time, so an update always extends the bars it saw.
-    const enqueue = (step: () => Promise<void>) => {
-      queue.current = queue.current.then(step).catch(() => {});
+    const reload = () => {
+      generation++;
+      queue = Promise.resolve();
+      shown = null;
+      setMeter(null);
+      enqueue(true);
     };
-    const load = async () => show(await rpc.call("getMeter", { threadId }));
-    const update = async () => {
-      const before = shown.current;
-      if (before === null) return load();
-      const next = await rpc.call("getMeterUpdate", {
-        threadId,
-        since: before.bars.at(-1)?.at ?? null,
-      });
-      // bili did not answer this time; keep the bars until it does.
-      if (next === null) return;
-      if (missedRequests(before, next)) return load();
-      show(extendMeter(before, next));
+    reload();
+    reloadMeter.current = (providers) => {
+      if (
+        providerId &&
+        Array.isArray(providers) &&
+        !providers.includes(providerId)
+      )
+        return;
+      reload();
     };
-
-    show(null);
-    enqueue(load);
-    reloadMeter.current = () => enqueue(load);
     const unsubscribe = sdk.subscribe({
       event: "thread:changed",
       threadId,
       callback: (event) => {
         const types = event.metadata?.eventTypes ?? [];
-        if (types.some((type) => METER_EVENTS.includes(type))) enqueue(update);
+        if (types.some((type) => METER_EVENTS.includes(type))) enqueue(false);
       },
     });
     return () => {
-      active = false;
+      generation++;
       reloadMeter.current = () => {};
       unsubscribe();
     };
   }, [rpc, sdk, threadId]);
 
-  const reloadMeter = useRef<() => void>(() => {});
-  useRealtime(METER_CHANNEL, () => reloadMeter.current());
+  useRealtime(METER_CHANNEL, (providers) => reloadMeter.current(providers));
 
   if (meter === null) return null;
   const limit = formatLimit(meter.limit);

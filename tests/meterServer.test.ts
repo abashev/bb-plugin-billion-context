@@ -68,6 +68,9 @@ async function loadPlugin(port: number, events: Events, showMeter = true) {
     pluginId: "billion-context",
     sdk: {
       threads: {
+        get: async ({ threadId }: { threadId: string }) => ({
+          providerId: threadId === THREAD ? "codex" : threadId,
+        }),
         events: {
           list: async ({ threadId }: { threadId: string }) => {
             if (!(threadId in events)) throw new Error("no such thread");
@@ -125,6 +128,7 @@ test("loads the thread's history from bili's session detail", async () => {
   try {
     const meter = await call<Meter | null>("getMeter", { threadId: THREAD });
     assert.deepEqual(meter, {
+      providerId: "codex",
       limit: 200000,
       requests: 2,
       bars: [
@@ -244,4 +248,45 @@ test("switching the meter tells open meters, other settings do not", async () =>
   } finally {
     await harness.lifecycle.dispose();
   }
+});
+
+test("meter history and updates follow both switches independently", async (t) => {
+  const { call, harness, bili } = await setup({
+    [THREAD]: SESSION,
+    "claude-code": SESSION,
+    other: SESSION,
+  });
+  t.after(() => harness.lifecycle.dispose());
+  const check = async (threadId: string, visible: boolean) => {
+    const start = bili.paths.length;
+    assert.equal(!!(await call("getMeter", { threadId })), visible);
+    assert.equal(
+      !!(await call("getMeterUpdate", { threadId, since: null })),
+      visible,
+    );
+    if (!visible)
+      assert.deepEqual(
+        bili.paths
+          .slice(start)
+          .filter((p) => p.includes("sessions") || p.includes("plugin/status")),
+        [],
+      );
+  };
+  await check("other", false);
+  await call("saveSettings", { codexEnabled: false });
+  assert.deepEqual(
+    harness.inspection.realtimeSignals.find((s) => s.channel === METER_CHANNEL)
+      ?.payload,
+    ["codex"],
+  );
+  await check(THREAD, false);
+  await check("claude-code", true);
+  await call("saveSettings", { showMeter: false, codexEnabled: true });
+  await check(THREAD, false);
+  await check("claude-code", false);
+  await call("saveSettings", { showMeter: true, claudeEnabled: false });
+  await check(THREAD, true);
+  await check("claude-code", false);
+  await call("saveSettings", { claudeEnabled: true });
+  await check("claude-code", true);
 });

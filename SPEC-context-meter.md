@@ -80,7 +80,11 @@ The bili session is the thread's `providerThreadId` (checked: this thread's
 - The settings page gets a switch **Show context meter**, on by default,
   saved with the other settings (`showMeter: boolean`).
 - Turning it off hides the meter in all open threads without a reload;
-  turning it on shows it again.
+  turning it on restores meters for enabled providers with data.
+- [Provider switches](SPEC-provider-routing.md) hide and restore the
+  corresponding meters immediately. Ignore stale requests on a switch
+  change. Resolve the provider from the thread and apply both settings
+  to history and updates.
 
 ## Success Criteria
 
