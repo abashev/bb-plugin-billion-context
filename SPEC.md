@@ -13,8 +13,24 @@ Give a local bb user one place to start and stop an installed `bili` proxy, chec
 | Host | `127.0.0.1` | A local bind address or hostname, without a scheme, port or path |
 | Port | `18787` | An integer from 1 through 65535 |
 | Logging level | `Info` | Dropdown with `Info` and `Debug` |
+| Show compression markers in chat | Off on plugin start | Boolean in bili's shared config |
 
-Save valid settings in bb and retain them across reloads. Show validation errors next to the relevant field. Keep the last valid values if an edit fails. Lock the address while a plugin-owned process is running or an operation is pending. Otherwise, a saved change checks the new address without launching anything.
+Place **Show compression markers in chat** after **Show context meter**.
+The switch reads and writes the global `compress.visibilityMarkers` flag in
+**bili config**. Both providers share it. It controls future ACP status and
+error messages while compression and recovery continue to work.
+
+- Before starting its own bili, the plugin fills a missing flag with `false`.
+  Preserve explicit booleans. Leave invalid files and malformed values alone,
+  log a warning and let bili start. Opening settings or detecting an external
+  server never seeds this value. A running bili with no flag defaults to on.
+- On a switch change, read the latest file, update only that flag, write
+  atomically and request a config reload. Leave more specific overrides intact.
+  A stopped server stays stopped. Show the saved value in both controls.
+- Disable the switch during a JSON edit or save and when the file cannot be
+  safely edited. Reject a stale editor save and retain the draft.
+
+Save other valid settings in bb and retain them across reloads. Show validation errors next to the relevant field. Keep the last valid values if an edit fails. Lock the address while a plugin-owned process is running or an operation is pending. Otherwise, a saved change checks the new address without launching anything.
 
 Logging level applies on the next **Start**. Changing it while bili is running shows “Applies on next start” and leaves the current process and its log history untouched.
 
@@ -116,7 +132,7 @@ Use the Node.js test runner for automated tests in `tests/`. Cover every state i
 
 - **Always** validate settings on the server, pass CLI arguments separately, and check ownership before stopping a process.
 - **Ask first** before adding runtime dependencies or expanding host access beyond the local bb machine.
-- **Never** terminate an external process, expose credentials in the panel, or change global machine variables, certificates or provider configuration. Exception: enabled local Codex and Claude Code processes get provider-specific variables while a healthy bili answers ([SPEC-provider-routing.md](SPEC-provider-routing.md)); nothing is written to disk. Second exception: bili's own config file gets per-model context sizes, automatically or from the settings editor ([SPEC-context-size.md](SPEC-context-size.md)).
+- **Never** terminate an external process, expose credentials in the panel, or change global machine variables, certificates or provider configuration. Exception: enabled local Codex and Claude Code processes get provider-specific variables while a healthy bili answers ([SPEC-provider-routing.md](SPEC-provider-routing.md)); nothing is written to disk. The plugin also writes bili's config file for compression markers, [model context sizes](SPEC-context-size.md) and explicit editor saves.
 
 ## Deferred
 

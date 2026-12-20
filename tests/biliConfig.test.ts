@@ -9,6 +9,7 @@ import {
   insertExample,
   isEmptyConfig,
   codexRouteKey,
+  visibilityMarkers,
   withMissingContextSize,
 } from "../bili/biliConfig.ts";
 import {
@@ -193,4 +194,29 @@ test("reads a missing file as null and writes atomically", () => {
   writeConfigText(file, '{ "a": 1 }\n');
   assert.equal(readFileSync(file, "utf8"), '{ "a": 1 }\n');
   assert.deepEqual(readdirSync(path.dirname(file)), ["billion-context.json"]);
+});
+
+test("the switch distinguishes explicit choices, missing settings and invalid JSON", () => {
+  assert.equal(visibilityMarkers(EMPTY_CONFIG_TEXT), undefined);
+  assert.equal(visibilityMarkers('{"compress":{}}'), undefined);
+  for (const invalid of [
+    "{",
+    '{"compress":[]}',
+    '{"compress":{"visibilityMarkers":0}}',
+  ])
+    assert.equal(visibilityMarkers(invalid), null);
+  for (const enabled of [true, false]) {
+    const text = JSON.stringify({
+      compress: { visibilityMarkers: enabled },
+      providers: {},
+    });
+    assert.equal(isEmptyConfig(text), true);
+    assert.equal(visibilityMarkers(insertExample(text)), enabled);
+  }
+  assert.equal(
+    isEmptyConfig(
+      '{"compress":{"visibilityMarkers":false,"maxContextLimit":42}}',
+    ),
+    false,
+  );
 });

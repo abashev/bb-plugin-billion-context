@@ -51,6 +51,7 @@ import {
   checkConfigText,
   insertExample,
   isEmptyConfig,
+  visibilityMarkers,
 } from "./bili/biliConfig.ts";
 import { extendMeter, formatLimit, missedRequests } from "./bili/meter.ts";
 import { OVERVIEW_CARDS } from "./bili/overview-cards.ts";
@@ -61,7 +62,7 @@ import type { BiliConfig, Meter, Overview, View, rpcContract } from "./server";
 const CHANGED_CHANNEL = "billion-context-changed";
 /** Matches METER_CHANNEL in server.ts. */
 const METER_CHANNEL = "billion-context-meter";
-/** Same name as CONFIG_CHANNEL in server.ts: the plugin added a model. */
+/** Same name as CONFIG_CHANNEL in server.ts: the config changed. */
 const CONFIG_CHANNEL = "billion-context-config";
 /** Thread events after which bili may have a new context reading. */
 const METER_EVENTS: readonly string[] = [
@@ -131,6 +132,7 @@ export default definePluginApp((app) => {
 function BiliSettings() {
   const rpc = useRpc<typeof rpcContract>();
   const [view, setView] = useState<View | null>(null);
+  const { markers, editor } = useBiliConfig(view);
   const [callError, setCallError] = useState<string | null>(null);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [busy, setBusy] = useState(false);
@@ -381,6 +383,7 @@ function BiliSettings() {
             />
           }
         />
+        {markers}
       </SettingsList>
 
       {PROVIDER_ROWS.filter((row) =>
@@ -458,7 +461,7 @@ function BiliSettings() {
         );
       })}
 
-      <BiliConfigEditor />
+      {editor}
 
       {/* Only output of a bili this plugin started; an external one has none. */}
       {server.logsAvailable && server.logs.length > 0 && (
@@ -472,77 +475,86 @@ function BiliSettings() {
 
 type SaveNote = { tone: "muted" | "error"; text: string } | null;
 
-/**
- * bili's config file as plain text with a Save button. Save writes the text
- * as typed. When the plugin adds a model, the editor shows the new text
- * unless it has unsaved edits.
- */
-function BiliConfigEditor() {
+/** The switch and the editor share the same file and pending save. */
+function useBiliConfig(view: View | null) {
   const rpc = useRpc<typeof rpcContract>();
   const [config, setConfig] = useState<BiliConfig | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [text, setText] = useState("");
-  const [saved, setSaved] = useState("");
+  const [draft, setDraft] = useState<{ base: BiliConfig; text: string } | null>(
+    null,
+  );
   const [saving, setSaving] = useState(false);
   const [note, setNote] = useState<SaveNote>(null);
-  const dirty = useRef(false);
-  useEffect(() => {
-    dirty.current = text !== saved;
-  }, [text, saved]);
+  const latest = useRef<symbol | null>(null);
+  const state = view?.server.state;
+  const running = state?.status === "running";
+  const instance = running ? state.instanceId : null;
+  const host = view?.settings.host;
+  const port = view?.settings.port;
 
-  // The plugin added a model: show the new file unless edits are pending.
-  useRealtime(CONFIG_CHANNEL, () => {
-    if (dirty.current) return;
-    rpc.call("getBiliConfig", null).then(
+  const load = useCallback(() => {
+    const id = Symbol();
+    latest.current = id;
+    return rpc.call("getBiliConfig", null).then(
       (next) => {
-        if (dirty.current || next.error !== null) return;
+        if (id !== latest.current) return;
         setConfig(next);
-        setText(next.text);
-        setSaved(next.text);
-      },
-      () => {},
-    );
-  });
-
-  useEffect(() => {
-    let live = true;
-    rpc.call("getBiliConfig", null).then(
-      (next) => {
-        if (!live) return;
-        setConfig(next);
-        setText(next.text);
-        setSaved(next.text);
-        if (next.error !== null)
-          setNote({ tone: "error", text: `Could not read: ${next.error}` });
+        setLoadError(next.error);
       },
       (error: unknown) => {
-        if (live) setLoadError(errorMessage(error));
+        if (id === latest.current) setLoadError(errorMessage(error));
       },
     );
-    return () => {
-      live = false;
-    };
   }, [rpc]);
+  useRealtime(CONFIG_CHANNEL, () => void load());
+  useEffect(() => {
+    if (host !== undefined) void load();
+    return () => {
+      latest.current = null;
+    };
+  }, [load, host, port, instance]);
 
-  const save = async () => {
-    const check = checkConfigText(text);
-    if (!check.ok) {
-      setNote({ tone: "error", text: `Not saved: ${check.message}` });
-      return;
+  const text = draft?.text ?? config?.text ?? "";
+  const edit = (value: string) => {
+    if (!config) return;
+    setDraft(
+      value === config.text
+        ? null
+        : { base: draft?.base ?? config, text: value },
+    );
+    setNote(null);
+  };
+  const save = async (enabled?: boolean) => {
+    if (!config || saving) return;
+    if (enabled === undefined) {
+      const check = checkConfigText(text);
+      if (!check.ok) {
+        setNote({ tone: "error", text: `Not saved: ${check.message}` });
+        return;
+      }
     }
     setSaving(true);
     try {
-      const result = await rpc.call("saveBiliConfig", { text });
+      const base = draft?.base ?? config;
+      const result = await rpc.call(
+        "saveBiliConfig",
+        enabled === undefined
+          ? { text, path: base.path, previous: base.text }
+          : { visibilityMarkers: enabled, path: config.path },
+      );
+      await load();
       if (!result.ok) {
         setNote({ tone: "error", text: `Not saved: ${result.message}` });
         return;
       }
-      setSaved(text);
+      setDraft(null);
       setNote({
-        tone: "muted",
+        tone: running && !result.reloaded ? "error" : "muted",
         text: result.reloaded
           ? "Saved. bili reloaded its config."
-          : "Saved. bili reads it when it starts.",
+          : running
+            ? "Saved, but bili did not confirm the config reload."
+            : "Saved. bili reads it when it starts.",
       });
     } catch (error) {
       setNote({ tone: "error", text: errorMessage(error) });
@@ -551,13 +563,41 @@ function BiliConfigEditor() {
     }
   };
 
-  if (config === null) {
-    return loadError === null ? null : (
-      <SettingsListMessage tone="error">{loadError}</SettingsListMessage>
-    );
+  const value = config ? visibilityMarkers(config.text) : null;
+  let markerError: string | undefined;
+  if (loadError) markerError = "Could not read bili config.";
+  else if (value === null && config)
+    markerError = "Check compress.visibilityMarkers in bili config.";
+  else if (!draft && note?.tone === "error") markerError = note.text;
+  const markers = (
+    <SettingsListItem
+      title="Show compression markers in chat"
+      description={
+        draft
+          ? "Save or cancel your bili config edits first."
+          : "Shows ACP status and error messages. Compression still works when hidden."
+      }
+      error={markerError}
+      control={
+        <Switch
+          aria-label="Show compression markers in chat"
+          checked={value === undefined ? running : value === true}
+          disabled={saving || !!draft || value === null || loadError !== null}
+          onCheckedChange={(enabled) => void save(enabled)}
+        />
+      }
+    />
+  );
+  if (config === null || loadError !== null) {
+    return {
+      markers,
+      editor:
+        loadError === null ? null : (
+          <SettingsListMessage tone="error">{loadError}</SettingsListMessage>
+        ),
+    };
   }
-
-  return (
+  const editor = (
     <SettingsList
       title="bili config"
       description={
@@ -576,10 +616,8 @@ function BiliConfigEditor() {
                 variant="link"
                 size="sm"
                 className="h-auto p-0 text-xs"
-                onClick={() => {
-                  setText(insertExample(text));
-                  setNote(null);
-                }}
+                disabled={saving}
+                onClick={() => edit(insertExample(text))}
               >
                 Insert example
               </Button>
@@ -593,10 +631,8 @@ function BiliConfigEditor() {
           aria-label="bili config file"
           spellCheck={false}
           value={text}
-          onChange={(event) => {
-            setText(event.target.value);
-            setNote(null);
-          }}
+          readOnly={saving}
+          onChange={(event) => edit(event.target.value)}
           rows={Math.min(24, Math.max(6, text.split("\n").length + 1))}
           className="w-full resize-y rounded-md border border-input bg-transparent px-3 py-2 font-mono text-xs focus-visible:border-ring focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
         />
@@ -616,9 +652,9 @@ function BiliConfigEditor() {
             <Button
               size="sm"
               variant="outline"
-              disabled={saving || text === saved}
+              disabled={saving || !draft}
               onClick={() => {
-                setText(saved);
+                setDraft(null);
                 setNote(null);
               }}
             >
@@ -626,7 +662,7 @@ function BiliConfigEditor() {
             </Button>
             <Button
               size="sm"
-              disabled={saving || text === saved}
+              disabled={saving || !draft}
               onClick={() => void save()}
             >
               Save
@@ -636,6 +672,7 @@ function BiliConfigEditor() {
       </div>
     </SettingsList>
   );
+  return { markers, editor };
 }
 
 type OverviewCards = Extract<Overview["result"], { ok: true }>["cards"];

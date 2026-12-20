@@ -65,6 +65,11 @@ Settings:
   start.
 - **Start automatically** (default on) — see below.
 - **Show context meter** (default on) — see below.
+- **Show compression markers in chat** (default off) controls ACP status
+  and error messages for both providers. Compression and recovery keep
+  working either way. The switch saves `compress.visibilityMarkers` in
+  the shared **bili config** and asks bili to reload it without a restart.
+  Save or cancel pending JSON edits before using the switch.
 - **Default context size** for Codex (default 230k) and Claude Code
   (default 400k), shown for connected providers — see below.
 
@@ -82,6 +87,14 @@ its reason; while starts keep failing, only the first failure is logged.
 **Stop** pauses automatic start until **Start** or a plugin reload, so a
 stopped server stays stopped. Unloading the plugin stops only the bili it
 started.
+
+### Compression markers
+
+When the plugin starts its own bili, it sets `compress.visibilityMarkers`
+to `false` if missing. It respects an explicit value on every start. A
+server started elsewhere keeps bili's default (on) until you change it.
+The setting affects future messages for all clients using this file.
+Provider or model overrides still take precedence.
 
 ### Context meter
 
@@ -129,7 +142,7 @@ commas) is never rewritten; the plugin log says so once.
 
 To fix a size, edit the file in the **bili config** editor below the rows
 (**Cancel**, **Save**; **Insert example** appears only while the file is
-empty, so a click cannot replace your settings). Save checks that the text is a JSON object,
+empty apart from the marker preference). Save checks that the text is a JSON object,
 writes it as typed and reloads bili when it runs; the editor picks up models
 the plugin adds while it has no unsaved edits. See [SPEC-context-size.md](SPEC-context-size.md).
 

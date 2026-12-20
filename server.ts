@@ -13,7 +13,11 @@ import {
   findExecutable,
   locateBiliCerts,
 } from "./bili/codexEnv.ts";
-import { EMPTY_CONFIG_TEXT, checkConfigText } from "./bili/biliConfig.ts";
+import {
+  EMPTY_CONFIG_TEXT,
+  checkConfigText,
+  withVisibilityMarkers,
+} from "./bili/biliConfig.ts";
 import {
   biliConfigPath,
   configPathFrom,
@@ -205,9 +209,16 @@ export const rpcContract = defineRpcContract({
   },
   /** bili's config file as text, for the editor. */
   getBiliConfig: { input: z.null(), output: biliConfigSchema },
-  /** Writes the text as typed if it is a JSON object, then reloads bili. */
+  /** The editor replaces the file. The switch edits the latest file in place. */
   saveBiliConfig: {
-    input: z.object({ text: z.string() }),
+    input: z.union([
+      z.object({
+        text: z.string(),
+        path: z.string().optional(),
+        previous: z.string().optional(),
+      }),
+      z.object({ visibilityMarkers: z.boolean(), path: z.string() }),
+    ]),
     output: z.discriminatedUnion("ok", [
       z.object({ ok: z.literal(true), reloaded: z.boolean() }),
       z.object({ ok: z.literal(false), message: z.string() }),
@@ -219,7 +230,7 @@ export const rpcContract = defineRpcContract({
 export const CHANGED_CHANNEL = "billion-context-changed";
 /** Meters reload when their provider ID appears in this channel’s payload. */
 export const METER_CHANNEL = "billion-context-meter";
-/** Realtime channel the config editor listens on after the plugin adds a model. */
+/** Realtime channel the config editor listens on after the config changes. */
 export const CONFIG_CHANNEL = "billion-context-config";
 
 const SETTINGS_KEY = "settings";
@@ -238,7 +249,12 @@ const PROVIDER_NAMES = { codex: "Codex", "claude-code": "Claude Code" };
 const PROVIDER_PROBE_TIMEOUT_MS = 1000;
 
 export type PluginOptions = Pick<ControllerOptions, "command" | "commandArgs"> &
-  Partial<Omit<ControllerOptions, "command" | "commandArgs" | "onChange">> & {
+  Partial<
+    Omit<
+      ControllerOptions,
+      "command" | "commandArgs" | "onChange" | "beforeStart"
+    >
+  > & {
     /** bili whose certificates Codex gets; defaults to `command` on PATH. */
     biliExecutable?: string;
     /** How often automatic start checks the address; 10 s by default. */
@@ -254,6 +270,8 @@ export function createPlugin(options: PluginOptions) {
       PUBLISH_INTERVAL_MS,
     );
     const env = options.env ?? process.env;
+    const computedConfigPath = biliConfigPath(env);
+    const configChanged = () => void bb.realtime.publish(CONFIG_CHANNEL, null);
     const probe = options.probe ?? probeAddress;
 
     // bili is looked up once, at load: the server starts from this path and
@@ -269,6 +287,24 @@ export function createPlugin(options: PluginOptions) {
       command: resolvedCommand ?? options.command,
       restartsAutomatically: (): boolean => watch.active,
       onChange: publish.run,
+      beforeStart: () => {
+        if (resolvedCommand === null) return;
+        try {
+          const edit = withVisibilityMarkers(
+            readConfigText(computedConfigPath) ?? EMPTY_CONFIG_TEXT,
+          );
+          if (!edit.ok) {
+            bb.log.warn(`Not updating ${computedConfigPath}: ${edit.message}`);
+          } else if (edit.changed) {
+            writeConfigText(computedConfigPath, edit.text);
+            configChanged();
+          }
+        } catch (error) {
+          bb.log.warn(
+            `Could not update ${computedConfigPath}: ${String(error)}`,
+          );
+        }
+      },
     });
     const watch = new BiliWatch({
       controller,
@@ -406,7 +442,6 @@ export function createPlugin(options: PluginOptions) {
       return session ? { session, providerId: thread.providerId } : null;
     }
 
-    const computedConfigPath = biliConfigPath(env);
     /**
      * The file bili reads: what a running bili reports, so a bili started
      * with --config or another environment is followed; else bili's own
@@ -439,7 +474,7 @@ export function createPlugin(options: PluginOptions) {
         return thousands === null ? null : thousands * 1000;
       },
       session: biliSession,
-      changed: () => void bb.realtime.publish(CONFIG_CHANNEL, null),
+      changed: configChanged,
       sessions: () =>
         getJson(
           settings.host,
@@ -573,15 +608,37 @@ export function createPlugin(options: PluginOptions) {
           };
         }
       },
-      saveBiliConfig: async ({ text }) => {
-        const check = checkConfigText(text);
-        if (!check.ok) return { ok: false as const, message: check.message };
+      saveBiliConfig: async (input) => {
         const file = await configPath();
+        const conflict = {
+          ok: false as const,
+          message:
+            "The bili config changed. Review the latest file and try again.",
+        };
+        if (input.path !== undefined && input.path !== file) return conflict;
         try {
-          writeConfigText(file, text);
+          if ("visibilityMarkers" in input) {
+            const edit = withVisibilityMarkers(
+              readConfigText(file) ?? EMPTY_CONFIG_TEXT,
+              input.visibilityMarkers,
+            );
+            if (!edit.ok) return edit;
+            if (edit.changed) writeConfigText(file, edit.text);
+          } else {
+            const check = checkConfigText(input.text);
+            if (!check.ok)
+              return { ok: false as const, message: check.message };
+            if (
+              input.previous !== undefined &&
+              input.previous !== (readConfigText(file) ?? EMPTY_CONFIG_TEXT)
+            )
+              return conflict;
+            writeConfigText(file, input.text);
+          }
         } catch (error) {
           return { ok: false as const, message: String(error) };
         }
+        configChanged();
         bb.log.info(`Saved ${file}`);
         return {
           ok: true as const,

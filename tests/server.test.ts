@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { probeAddress } from "../bili/probe.ts";
-import { CHANGED_CHANNEL, createPlugin } from "../server.ts";
+import { CHANGED_CHANNEL, CONFIG_CHANNEL, createPlugin } from "../server.ts";
 import type { PluginOptions, View } from "../server.ts";
 import {
   FAKE_BILI,
@@ -211,12 +211,11 @@ test("start publishes progress, then the address locks while bili runs", async (
       (view) => view.server.state.status === "running",
     );
     assert.equal(running.server.addressLocked, true);
-    assert.ok(harness.inspection.realtimeSignals.length > signalsBefore);
-    assert.ok(
-      harness.inspection.realtimeSignals.every(
-        (signal) => signal.channel === CHANGED_CHANNEL,
-      ),
-    );
+    const channels = harness.inspection.realtimeSignals
+      .slice(signalsBefore)
+      .map((signal) => signal.channel);
+    assert.ok(channels.includes(CHANGED_CHANNEL));
+    assert.ok(channels.includes(CONFIG_CHANNEL));
 
     const otherPort = await freePort();
     const locked = await call<SaveResult>("saveSettings", {

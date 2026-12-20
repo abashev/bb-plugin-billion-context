@@ -86,9 +86,9 @@ table, as described above. See [SPEC.md](SPEC.md),
   adds each new model here with the default size above; change a model's
   `context` to fix it." followed by the file path;
 - an **Insert example** link that adds an example `providers` block to the
-  editor, not saved yet. Shown only while the editor text sets nothing
-  (blank, `{}` or an empty `providers`): on a filled file one click could
-  replace the user's settings;
+  editor without saving. Show it for blank text or an object containing
+  only an optional empty `providers` and an optional boolean
+  `compress.visibilityMarkers`. Keep that preference in the example.
 - a multi-line monospace editor with the file's current text; when the
   plugin adds a model and the editor has no unsaved edits, the editor
   shows the new text;
@@ -96,7 +96,8 @@ table, as described above. See [SPEC.md](SPEC.md),
   enabled only when the text differs from it;
 - a **Save** button, enabled only when the text differs from what was
   loaded. Save checks that the text is a JSON object (`JSON.parse`),
-  writes it as typed (temp file + rename), then calls
+  rejects a change to the original path or file contents during editing,
+  writes the text as typed (temp file + rename), then calls
   `POST /__bili/config/reload` if bili is running. A parse error is shown
   under the editor and nothing is written.
 - If the file does not exist, the editor starts with
@@ -136,7 +137,7 @@ table, as described above. See [SPEC.md](SPEC.md),
    has no unsaved edits; Save is disabled until the text changes; Save
    writes byte for byte and reloads bili; invalid JSON shows an error and
    writes nothing; Insert example fills the editor without saving and is
-   shown only while the file is empty; Cancel restores the loaded text;
+   shown only for an otherwise empty file, ignoring the marker flag; Cancel restores the loaded text;
    the file path is the one the running bili reports.
 10. With bili stopped nothing is added; manual Save still writes the file.
 11. `npm run typecheck`, `npm run lint`, `npm test`, `bb plugin build .`
@@ -146,7 +147,7 @@ table, as described above. See [SPEC.md](SPEC.md),
 
 - Always: add only missing `providers.<route>.models.<model>.context`
   entries; atomic writes; reload bili through its own endpoint.
-- Ask first: writing any other part of bili's config; adding a dependency
+- Ask first: adding automatic edits beyond model sizes and the [marker default](SPEC.md#settings-and-controls); adding a dependency
   (for example a JSONC parser to keep comments).
 - Never: change an existing value automatically; rewrite a file that does
   not parse; restart bili to apply the config.

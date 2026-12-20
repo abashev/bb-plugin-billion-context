@@ -64,6 +64,8 @@ export type ControllerOptions = {
   pollIntervalMs?: number;
   /** Whether something starts bili again after it exits on its own. */
   restartsAutomatically?: () => boolean;
+  /** Only after confirming the address is free, just before spawning bili. */
+  beforeStart?: () => void;
   /** Called after any change visible in the snapshot. */
   onChange?: () => void;
 };
@@ -96,6 +98,7 @@ export class BiliController {
   readonly #stopTimeoutMs: number;
   readonly #pollIntervalMs: number;
   readonly #restartsAutomatically: () => boolean;
+  readonly #beforeStart?: () => void;
   readonly #onChange: () => void;
 
   #state: ServerState = { status: "checking" };
@@ -125,6 +128,7 @@ export class BiliController {
     this.#pollIntervalMs = options.pollIntervalMs ?? 250;
     this.#restartsAutomatically =
       options.restartsAutomatically ?? (() => false);
+    this.#beforeStart = options.beforeStart;
     this.#onChange = options.onChange ?? (() => {});
   }
 
@@ -248,6 +252,7 @@ export class BiliController {
       return;
     }
 
+    this.#beforeStart?.();
     const child = this.#spawn(address, logLevel, options);
     if (child === null) return;
     const outcome = await this.#waitUntilHealthy(child);

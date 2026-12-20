@@ -1,5 +1,8 @@
 // Shared test helpers: free loopback ports, stand-in listeners, polling, and
 // a controller wired to the fake bili in tests/fixtures/fake-bili.ts.
+import { randomUUID } from "node:crypto";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { createServer as createHttpServer, get } from "node:http";
 import { createServer as createTcpServer } from "node:net";
 import type { AddressInfo, Server } from "node:net";
@@ -139,7 +142,12 @@ export function fakeBiliOptions(
   return {
     command: process.execPath,
     commandArgs: [FAKE_BILI],
-    env: { ...process.env, ...env },
+    env: {
+      ...process.env,
+      // Never let a test launch seed the user's bili config.
+      BILI_CONFIG_FILE: path.join(tmpdir(), `bili-fake-${randomUUID()}.json`),
+      ...env,
+    },
     probeTimeoutMs: 1000,
     startupTimeoutMs: 5000,
     stopTimeoutMs: 2000,

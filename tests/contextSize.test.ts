@@ -10,13 +10,14 @@ import { after, test } from "node:test";
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { ContextSizer } from "../bili/contextSize.ts";
 import { createPlugin } from "../server.ts";
-import type { BiliConfig } from "../server.ts";
+import type { BiliConfig, View } from "../server.ts";
 import {
   HOST,
   close,
   fakeBiliOptions,
   freePort,
   settingsFor,
+  waitFor,
 } from "./helpers.ts";
 
 const SESSION = "01a28ff9-62f9";
@@ -459,4 +460,94 @@ test("disabling a provider during config lookup cancels its pending write", asyn
   await sizer.onIdle("thr_a", "codex");
   assert.equal(calls.reload, 0);
   assert.throws(() => statSync(file));
+});
+
+test("starting our bili hides markers by default and preserves explicit choices", async (t) => {
+  for (const before of [
+    undefined,
+    '{"compress":{"maxContextLimit":42}}',
+    '{"compress":{"visibilityMarkers":true}}',
+    '{"compress":false}',
+    "{ broken",
+  ]) {
+    const file = tempConfig(before);
+    const { harness } = await loadPlugin(await freePort(), file, {
+      autoStart: true,
+    });
+    t.after(() => harness.lifecycle.dispose());
+    await waitFor(
+      async () =>
+        ((await harness.behavior.callRpc("getState", null)) as View).server
+          .state.status,
+      (status) => status === "running",
+    );
+    const text = readFileSync(file, "utf8");
+    if (before === undefined) {
+      assert.deepEqual(JSON.parse(text), {
+        providers: {},
+        compress: { visibilityMarkers: false },
+      });
+    } else if (before.includes("maxContextLimit")) {
+      assert.deepEqual(JSON.parse(text), {
+        compress: { maxContextLimit: 42, visibilityMarkers: false },
+      });
+    } else {
+      assert.equal(text, before);
+    }
+  }
+});
+
+test("marker changes follow the running server's file and reload it without dropping models", async (t) => {
+  const port = await freePort();
+  const file = tempConfig('{"compress":{"maxContextLimit":42}}');
+  const seen = await listenBili(port, file);
+  const { harness, idle } = await loadPlugin(port, tempConfig());
+  t.after(() => harness.lifecycle.dispose());
+  const call = harness.behavior.callRpc;
+  const before = (await call("getBiliConfig", null)) as BiliConfig;
+  assert.equal(
+    readFileSync(file, "utf8"),
+    '{"compress":{"maxContextLimit":42}}',
+  );
+  await idle();
+  for (const enabled of [false, true]) {
+    const result = await call("saveBiliConfig", {
+      visibilityMarkers: enabled,
+      path: file,
+    });
+    assert.deepEqual(result, { ok: true, reloaded: true });
+    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).compress, {
+      maxContextLimit: 42,
+      visibilityMarkers: enabled,
+    });
+    assert.equal(lunaUnder(file, "mitm://chatgpt.com"), CODEX_DEFAULT);
+  }
+  assert.equal(seen.filter((line) => line.startsWith("POST")).length, 3);
+  const stale = (await call("saveBiliConfig", {
+    text: "{}",
+    path: file,
+    previous: before.text,
+  })) as { ok: boolean };
+  assert.equal(stale.ok, false);
+  assert.equal(lunaUnder(file, "mitm://chatgpt.com"), CODEX_DEFAULT);
+});
+
+test("the switch refuses a different file or invalid compression settings", async (t) => {
+  const file = tempConfig();
+  const { harness } = await loadPlugin(await freePort(), file);
+  t.after(() => harness.lifecycle.dispose());
+  for (const text of [
+    "{ broken",
+    '{"compress":null}',
+    '{"compress":{"visibilityMarkers":"yes"}}',
+    "{}",
+  ]) {
+    writeFileSync(file, text);
+    const result = (await harness.behavior.callRpc("saveBiliConfig", {
+      visibilityMarkers: false,
+      path: text === "{}" ? "old" : file,
+    })) as { ok: boolean };
+    assert.equal(result.ok, false);
+    assert.equal(readFileSync(file, "utf8"), text);
+  }
 });

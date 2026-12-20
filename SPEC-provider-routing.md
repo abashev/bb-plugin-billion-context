@@ -18,7 +18,7 @@ This extends [SPEC.md](SPEC.md), [Codex routing](SPEC-codex-env.md),
 ## Settings page
 
 Keep **Status** (server, Start and Stop) and **Settings** (address, logging,
-automatic start and meter) at the top. Replace the Codex-only introductory
+automatic start, meter and compression markers) at the top. Replace the Codex-only introductory
 text and status row with provider-specific information. Use one block per
 connected provider, in the order below. An unavailable provider has no
 block and keeps its saved values.

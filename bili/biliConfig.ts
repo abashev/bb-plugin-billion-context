@@ -1,12 +1,11 @@
-// bili's config file as text: context size declarations and the example the
-// settings page inserts. No Node imports, so the settings page can use it.
+// Shared by the settings page and the server. Keep file access in biliConfigFile.ts.
 
 type JsonObject = Record<string, unknown>;
 
 export type ConfigCheck =
   { ok: true; config: JsonObject } | { ok: false; message: string };
 
-export type ContextSizeEdit =
+export type ConfigEdit =
   { ok: true; changed: boolean; text: string } | { ok: false; message: string };
 
 /** What the editor starts with when bili has no config file yet. */
@@ -48,13 +47,53 @@ export function checkConfigText(text: string): ConfigCheck {
     : { ok: false, message: "the top level must be a JSON object" };
 }
 
+/** Missing means bili uses its own default. Invalid values need a manual edit. */
+export function visibilityMarkers(text: string): boolean | undefined | null {
+  const check = checkConfigText(text);
+  return check.ok ? markerValue(check.config) : null;
+}
+
+function markerValue({ compress }: JsonObject): boolean | undefined | null {
+  if (compress === undefined) return undefined;
+  if (!isObject(compress)) return null;
+  const value = compress.visibilityMarkers;
+  return value === undefined || typeof value === "boolean" ? value : null;
+}
+
+/** On startup only fill a missing value. A switch edit sets it explicitly. */
+export function withVisibilityMarkers(
+  text: string,
+  enabled?: boolean,
+): ConfigEdit {
+  const check = checkConfigText(text);
+  if (!check.ok) return check;
+  const current = markerValue(check.config);
+  if (current === null)
+    return {
+      ok: false,
+      message: "Check compress.visibilityMarkers in bili config.",
+    };
+  if (current !== undefined && (enabled === undefined || enabled === current))
+    return { ok: true, changed: false, text };
+  const { compress } = check.config;
+  check.config.compress = {
+    ...(isObject(compress) ? compress : {}),
+    visibilityMarkers: enabled ?? false,
+  };
+  return {
+    ok: true,
+    changed: true,
+    text: JSON.stringify(check.config, null, 2) + "\n",
+  };
+}
+
 /** Fill only a missing context on this provider's route. */
 export function withMissingContextSize(
   text: string,
   route: string,
   model: string,
   size: number,
-): ContextSizeEdit {
+): ConfigEdit {
   const check = checkConfigText(text);
   if (!check.ok) return check;
   const entry = descend(check.config, ["providers", route, "models", model]);
@@ -72,7 +111,7 @@ export function withMissingContextSize(
   };
 }
 
-/** True when the text sets nothing: blank, `{}`, or an empty `providers`. */
+/** A marker preference alone still leaves room for the example models. */
 export function isEmptyConfig(text: string): boolean {
   if (text.trim() === "") return true;
   const check = checkConfigText(text);
@@ -80,9 +119,11 @@ export function isEmptyConfig(text: string): boolean {
     check.ok &&
     Object.entries(check.config).every(
       ([key, value]) =>
-        key === "providers" &&
         isObject(value) &&
-        Object.keys(value).length === 0,
+        ((key === "providers" && Object.keys(value).length === 0) ||
+          (key === "compress" &&
+            Object.keys(value).length === 1 &&
+            typeof value.visibilityMarkers === "boolean")),
     )
   );
 }
