@@ -71,7 +71,7 @@ function sizerFor(
     changed: () => {
       calls.changed += 1;
     },
-    configPath,
+    configPath: async () => configPath,
     log: (level, message) => logs.push(`${level}: ${message}`),
   });
   return { sizer, calls, logs };
@@ -181,13 +181,24 @@ after(async () => {
   for (const server of servers) await close(server);
 });
 
-/** A bili that lists one session and counts config reloads. */
-async function listenBili(port: number) {
+/**
+ * A bili that lists one session and counts config reloads. With
+ * `configPath` it reports that file in `GET /__bili/config`; without, that
+ * route is missing.
+ */
+async function listenBili(port: number, configPath: string | null = null) {
   const seen: string[] = [];
   const server = createServer((req, res) => {
     seen.push(`${req.method} ${req.url}`);
     let body: unknown = { ok: true, instanceId: "size-instance" };
     if (req.url === "/__bili/sessions") body = SESSIONS;
+    if (req.url === "/__bili/config") {
+      if (configPath === null) {
+        res.writeHead(404).end();
+        return;
+      }
+      body = { path: configPath, raw: "{}" };
+    }
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify(body));
   });
@@ -255,6 +266,7 @@ test("the plugin adds a Codex thread's new model with the Codex default", async 
     assert.equal(lunaUnder(file, "mitm://chatgpt.com"), CODEX_DEFAULT);
     assert.deepEqual(seen, [
       "GET /__bili/sessions",
+      "GET /__bili/config",
       "POST /__bili/config/reload",
     ]);
     assert.ok(
@@ -340,13 +352,38 @@ test("the editor reads, validates, writes as typed and reloads", async () => {
       { ok: true, reloaded: true },
     );
     assert.equal(readFileSync(file, "utf8"), typed);
-    assert.deepEqual(seen, ["POST /__bili/config/reload"]);
+    assert.deepEqual(
+      seen.filter((line) => line.startsWith("POST")),
+      ["POST /__bili/config/reload"],
+    );
     const saved = (await harness.behavior.callRpc(
       "getBiliConfig",
       null,
     )) as BiliConfig;
     assert.equal(saved.text, typed);
     assert.equal(saved.exists, true);
+  } finally {
+    await harness.lifecycle.dispose();
+  }
+});
+
+test("the file a running bili reports wins over the computed path", async () => {
+  const port = await freePort();
+  const reported = tempConfig();
+  await listenBili(port, reported);
+  const computed = tempConfig();
+  const { harness, idle } = await loadPlugin(port, computed);
+  try {
+    const config = (await harness.behavior.callRpc(
+      "getBiliConfig",
+      null,
+    )) as BiliConfig;
+    assert.equal(config.path, reported);
+    await harness.behavior.callRpc("saveBiliConfig", { text: "{}" });
+    assert.equal(readFileSync(reported, "utf8"), "{}");
+    await idle();
+    assert.equal(lunaUnder(reported, "mitm://chatgpt.com"), CODEX_DEFAULT);
+    assert.throws(() => statSync(computed));
   } finally {
     await harness.lifecycle.dispose();
   }

@@ -17,6 +17,7 @@ import type { BiliCerts } from "./bili/codexEnv.ts";
 import { EMPTY_CONFIG_TEXT, checkConfigText } from "./bili/biliConfig.ts";
 import {
   biliConfigPath,
+  configPathFrom,
   readConfigText,
   writeConfigText,
 } from "./bili/biliConfigFile.ts";
@@ -219,6 +220,7 @@ const OVERVIEW_TIMEOUT_MS = 5000;
 const METER_HISTORY_TIMEOUT_MS = 5000;
 const METER_UPDATE_TIMEOUT_MS = 2000;
 const BILI_CONFIG_TIMEOUT_MS = 5000;
+const BILI_CONFIG_PATH_TIMEOUT_MS = 2000;
 
 const CONTEXT_USAGE_EVENT = "thread/contextWindowUsage/updated";
 
@@ -349,7 +351,21 @@ export function createPlugin(options: PluginOptions) {
       }
     }
 
-    const configPath = biliConfigPath(env);
+    const computedConfigPath = biliConfigPath(env);
+    /**
+     * The file bili reads: what a running bili reports, so a bili started
+     * with --config or another environment is followed; else bili's own
+     * rules applied to this environment.
+     */
+    const configPath = async (): Promise<string> =>
+      configPathFrom(
+        await getJson(
+          settings.host,
+          settings.port,
+          "/__bili/config",
+          BILI_CONFIG_PATH_TIMEOUT_MS,
+        ),
+      ) ?? computedConfigPath;
     const reloadBiliConfig = () =>
       postJson(
         settings.host,
@@ -475,18 +491,19 @@ export function createPlugin(options: PluginOptions) {
           return [];
         }
       },
-      getBiliConfig: () => {
+      getBiliConfig: async () => {
+        const file = await configPath();
         try {
-          const text = readConfigText(configPath);
+          const text = readConfigText(file);
           return {
-            path: configPath,
+            path: file,
             text: text ?? EMPTY_CONFIG_TEXT,
             exists: text !== null,
             error: null,
           };
         } catch (error) {
           return {
-            path: configPath,
+            path: file,
             text: EMPTY_CONFIG_TEXT,
             exists: false,
             error: String(error),
@@ -496,12 +513,13 @@ export function createPlugin(options: PluginOptions) {
       saveBiliConfig: async ({ text }) => {
         const check = checkConfigText(text);
         if (!check.ok) return { ok: false as const, message: check.message };
+        const file = await configPath();
         try {
-          writeConfigText(configPath, text);
+          writeConfigText(file, text);
         } catch (error) {
           return { ok: false as const, message: String(error) };
         }
-        bb.log.info(`Saved ${configPath}`);
+        bb.log.info(`Saved ${file}`);
         return {
           ok: true as const,
           reloaded: (await reloadBiliConfig()) !== null,

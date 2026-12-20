@@ -105,7 +105,8 @@ off shows no meter. See [SPEC-context-meter.md](SPEC-context-meter.md).
 bili sometimes guesses a model's context window wrong: Codex models get
 1,050,000 from the models.dev registry while Codex works with 258,400, and
 Claude models are capped at 200,000. bili lets a declaration in its config file
-(`~/.config/billion-context/billion-context.json`, or `BILI_CONFIG_FILE` /
+(the file the running bili reports; by default
+`~/.config/billion-context/billion-context.json`, or `BILI_CONFIG_FILE` /
 `XDG_CONFIG_HOME`) win over its guess:
 `providers.<route>.models.<model>.context`. The route is `mitm://<host>` for
 traffic through bili's HTTPS proxy (Codex) and `https://<host>` for
@@ -123,7 +124,8 @@ still uses bili's guess. A file that is not strict JSON (comments, trailing
 commas) is never rewritten; the plugin log says so once.
 
 To fix a size, edit the file in the **bili config** editor below the rows
-(**Insert example**, **Save**). Save checks that the text is a JSON object,
+(**Cancel**, **Save**; **Insert example** appears only while the file is
+empty, so a click cannot replace your settings). Save checks that the text is a JSON object,
 writes it as typed and reloads bili when it runs; the editor picks up models
 the plugin adds while it has no unsaved edits. See [SPEC-context-size.md](SPEC-context-size.md).
 

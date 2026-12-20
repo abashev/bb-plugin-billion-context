@@ -46,7 +46,11 @@ import {
   SettingsListMessage,
 } from "@/components/ui/settings-section";
 import { cn } from "@/lib/utils";
-import { checkConfigText, insertExample } from "./bili/biliConfig.ts";
+import {
+  checkConfigText,
+  insertExample,
+  isEmptyConfig,
+} from "./bili/biliConfig.ts";
 import { extendMeter, formatLimit, missedRequests } from "./bili/meter.ts";
 import { OVERVIEW_CARDS } from "./bili/overview-cards.ts";
 import type { BiliConfig, Meter, Overview, View, rpcContract } from "./server";
@@ -528,18 +532,24 @@ function BiliConfigEditor() {
           <code>mitm://&lt;host&gt;</code> for Codex,{" "}
           <code>https://&lt;host&gt;</code> for Claude Code. File:{" "}
           <code>{config.path}</code>
-          {config.exists ? "" : " (not created yet)"}.{" "}
-          <Button
-            variant="link"
-            size="sm"
-            className="h-auto p-0 text-xs"
-            onClick={() => {
-              setText(insertExample(text));
-              setNote(null);
-            }}
-          >
-            Insert example
-          </Button>
+          {config.exists ? "" : " (not created yet)"}.
+          {/* Only for an empty file: on a filled one a click rewrites it. */}
+          {isEmptyConfig(text) && (
+            <>
+              {" "}
+              <Button
+                variant="link"
+                size="sm"
+                className="h-auto p-0 text-xs"
+                onClick={() => {
+                  setText(insertExample(text));
+                  setNote(null);
+                }}
+              >
+                Insert example
+              </Button>
+            </>
+          )}
         </>
       }
     >
@@ -567,13 +577,26 @@ function BiliConfigEditor() {
           >
             {note?.text}
           </span>
-          <Button
-            size="sm"
-            disabled={saving || text === saved}
-            onClick={() => void save()}
-          >
-            Save
-          </Button>
+          <div className="flex shrink-0 gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={saving || text === saved}
+              onClick={() => {
+                setText(saved);
+                setNote(null);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              disabled={saving || text === saved}
+              onClick={() => void save()}
+            >
+              Save
+            </Button>
+          </div>
         </div>
       </div>
     </SettingsList>

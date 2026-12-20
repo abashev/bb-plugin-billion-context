@@ -90,6 +90,21 @@ export function withMissingContextSize(
   };
 }
 
+/** True when the text sets nothing: blank, `{}`, or an empty `providers`. */
+export function isEmptyConfig(text: string): boolean {
+  if (text.trim() === "") return true;
+  const check = checkConfigText(text);
+  return (
+    check.ok &&
+    Object.entries(check.config).every(
+      ([key, value]) =>
+        key === "providers" &&
+        isObject(value) &&
+        Object.keys(value).length === 0,
+    )
+  );
+}
+
 /**
  * The editor text with the example sizes added. Models already declared
  * keep their values; text that does not parse is replaced by the example.

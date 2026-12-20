@@ -24,7 +24,8 @@ export type ContextSizerOptions = {
   reload: () => Promise<unknown>;
   /** Called after the plugin changed the file. */
   changed: () => void;
-  configPath: string;
+  /** The file bili reads, asked again for every edit. */
+  configPath: () => Promise<string>;
   log: (level: "info" | "warn", message: string) => void;
 };
 
@@ -66,10 +67,11 @@ export class ContextSizer {
     model: string,
     providerId: string,
   ): Promise<void> {
-    const { configPath, log } = this.#options;
+    const { log } = this.#options;
     // Read again: the default may have been cleared meanwhile.
     const size = this.#options.defaultSize(providerId);
     if (size === null) return;
+    const configPath = await this.#options.configPath();
     try {
       const text = readConfigText(configPath) ?? EMPTY_CONFIG_TEXT;
       const edit = withMissingContextSize(text, routes, model, size);

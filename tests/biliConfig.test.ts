@@ -7,11 +7,13 @@ import {
   EMPTY_CONFIG_TEXT,
   checkConfigText,
   insertExample,
+  isEmptyConfig,
   routeKeys,
   withMissingContextSize,
 } from "../bili/biliConfig.ts";
 import {
   biliConfigPath,
+  configPathFrom,
   readConfigText,
   writeConfigText,
 } from "../bili/biliConfigFile.ts";
@@ -163,6 +165,38 @@ test("finds the config file the way bili does", () => {
     biliConfigPath({ HOME: home, BILI_CONFIG_FILE: "work" }),
     "/home/me/.config/billion-context/work.json",
   );
+});
+
+test("takes the config path a running bili reports", () => {
+  const file = "/home/me/.config/billion-context/work.json";
+  assert.equal(configPathFrom({ path: file, raw: "{}" }), file);
+  for (const json of [
+    null,
+    "text",
+    {},
+    { path: 42 },
+    { path: "" },
+    { path: "relative/billion-context.json" },
+  ])
+    assert.equal(configPathFrom(json), null, JSON.stringify(json));
+});
+
+test("a file without settings counts as empty", () => {
+  for (const text of [
+    "",
+    "  \n",
+    "{}",
+    EMPTY_CONFIG_TEXT,
+    '{ "providers": {} }',
+  ])
+    assert.equal(isEmptyConfig(text), true, JSON.stringify(text));
+  for (const text of [
+    '{ "passthrough": false }',
+    '{ "providers": { "https://x.com": {} } }',
+    "{ broken",
+    "[]",
+  ])
+    assert.equal(isEmptyConfig(text), false, text);
 });
 
 test("reads a missing file as null and writes atomically", () => {

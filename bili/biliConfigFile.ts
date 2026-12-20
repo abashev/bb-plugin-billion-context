@@ -30,6 +30,16 @@ export function biliConfigPath(env: NodeJS.ProcessEnv): string {
   return path.join(dir, `${ref}.json`);
 }
 
+/**
+ * The config file a running bili reports in `GET /__bili/config`; null when
+ * the answer has no absolute path (bili is not running, or is too old).
+ */
+export function configPathFrom(json: unknown): string | null {
+  if (typeof json !== "object" || json === null) return null;
+  const value = (json as { path?: unknown }).path;
+  return typeof value === "string" && path.isAbsolute(value) ? value : null;
+}
+
 /** The file's text, or null when it does not exist. Other errors throw. */
 export function readConfigText(file: string): string | null {
   try {

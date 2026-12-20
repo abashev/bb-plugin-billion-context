@@ -52,7 +52,8 @@ table, as described above. See [SPEC.md](SPEC.md),
   and Port: a whole number from 1 to 100000, or empty. Empty means "do not
   add models of this provider". The file gets the value × 1000.
 - Below these rows: the **bili config** block (note, file path,
-  **Insert example**, editor, **Save**), always shown.
+  **Insert example** while the file is empty, editor, **Cancel**,
+  **Save**), always shown.
 
 ### Adding models (always on, no switch)
 
@@ -85,10 +86,14 @@ table, as described above. See [SPEC.md](SPEC.md),
   adds each new model here with the default size above; change a model's
   `context` to fix it." followed by the file path;
 - an **Insert example** link that adds an example `providers` block to the
-  editor without overwriting models already there, not saved yet;
+  editor, not saved yet. Shown only while the editor text sets nothing
+  (blank, `{}` or an empty `providers`): on a filled file one click could
+  replace the user's settings;
 - a multi-line monospace editor with the file's current text; when the
   plugin adds a model and the editor has no unsaved edits, the editor
   shows the new text;
+- a **Cancel** button that puts back the text last loaded or saved,
+  enabled only when the text differs from it;
 - a **Save** button, enabled only when the text differs from what was
   loaded. Save checks that the text is a JSON object (`JSON.parse`),
   writes it as typed (temp file + rename), then calls
@@ -99,7 +104,10 @@ table, as described above. See [SPEC.md](SPEC.md),
 
 ### Config file location
 
-- `BILI_CONFIG_FILE` if set, else
+- The `path` a running bili reports in `GET /__bili/config`, asked again
+  for every read and write, so a bili started with `--config` or in
+  another environment is followed;
+- when bili does not answer: `BILI_CONFIG_FILE` if set, else
   `${XDG_CONFIG_HOME:-~/.config}/billion-context/billion-context.json`,
   read from the plugin's environment, the same environment the plugin
   starts bili with.
@@ -128,7 +136,9 @@ table, as described above. See [SPEC.md](SPEC.md),
 9. The editor shows the file text and picks up a plugin addition when it
    has no unsaved edits; Save is disabled until the text changes; Save
    writes byte for byte and reloads bili; invalid JSON shows an error and
-   writes nothing; Insert example fills the editor without saving.
+   writes nothing; Insert example fills the editor without saving and is
+   shown only while the file is empty; Cancel restores the loaded text;
+   the file path is the one the running bili reports.
 10. With bili stopped nothing is added; manual Save still writes the file.
 11. `npm run typecheck`, `npm run lint`, `npm test`, `bb plugin build .`
     pass; new logic has unit tests against a temp file and a fake bili.
