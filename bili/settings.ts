@@ -18,6 +18,9 @@ export type Settings = {
   autoStart: boolean;
   /** Show the context meter above the composer in threads. */
   showMeter: boolean;
+  codexEnabled: boolean;
+  claudeEnabled: boolean;
+  claudeEndpoint: string;
   /**
    * Context size, in thousands of tokens, the plugin gives a Codex model it
    * adds to bili's config; null adds nothing.
@@ -36,6 +39,9 @@ export type SettingsEdit = {
   logLevel?: LogLevel;
   autoStart?: boolean;
   showMeter?: boolean;
+  codexEnabled?: boolean;
+  claudeEnabled?: boolean;
+  claudeEndpoint?: string;
   codexContextSize?: string;
   claudeContextSize?: string;
 };
@@ -51,9 +57,62 @@ export const DEFAULT_SETTINGS: Settings = {
   logLevel: "info",
   autoStart: true,
   showMeter: true,
+  codexEnabled: true,
+  claudeEnabled: true,
+  claudeEndpoint: "",
   codexContextSize: 230,
   claudeContextSize: 400,
 };
+
+export const ANTHROPIC_URL = "https://api.anthropic.com";
+const ENDPOINT_ERROR =
+  "Enter a trusted HTTPS base URL or local loopback HTTP URL without credentials, query or fragment, or clear the field.";
+const LOOP_ERROR =
+  "The Claude Code endpoint must differ from the bili listener.";
+
+function normalizeEndpoint(value: string): string | null {
+  const text = value.trim();
+  if (!text) return "";
+  if (!/^https?:\/\/[^/]+/i.test(text) || /[\s\\?#]/.test(text)) return null;
+  const url = URL.parse(text);
+  if (!url || url.username || url.password || url.port === "0") return null;
+  const host = url.hostname;
+  if (
+    url.protocol === "http:" &&
+    host !== "localhost" &&
+    host !== "[::1]" &&
+    !(isIP(host) === 4 && host.startsWith("127."))
+  )
+    return null;
+  return url.href.replace(/\/+$/, "");
+}
+
+function loopsBack(endpoint: string, settings: Settings): boolean {
+  const url = new URL(endpoint);
+  const host = url.hostname.replace(/^\[|\]$/g, "");
+  const port = Number(url.port || (url.protocol === "https:" ? 443 : 80));
+  return (
+    port === settings.port &&
+    (host === settings.host.toLowerCase() || isLocalHost(host))
+  );
+}
+
+/** A broken stored override must never silently select Anthropic. */
+export function claudeUpstream(settings: Settings): string | null {
+  const endpoint = normalizeEndpoint(settings.claudeEndpoint);
+  if (endpoint === null || (endpoint && loopsBack(endpoint, settings)))
+    return null;
+  return endpoint || ANTHROPIC_URL;
+}
+
+export function providerEnabled(
+  settings: Settings,
+  providerId: string,
+): boolean {
+  return providerId === "codex"
+    ? settings.codexEnabled
+    : providerId === "claude-code" && settings.claudeEnabled;
+}
 
 const HOST_ERROR =
   "Enter a host name or IP address without a scheme, port, or path.";
@@ -103,6 +162,14 @@ const storedSettingsSchema = z.object({
   logLevel: logLevelSchema.catch(DEFAULT_SETTINGS.logLevel),
   autoStart: z.boolean().catch(DEFAULT_SETTINGS.autoStart),
   showMeter: z.boolean().catch(DEFAULT_SETTINGS.showMeter),
+  codexEnabled: z.boolean().catch(true),
+  claudeEnabled: z.boolean().catch(true),
+  claudeEndpoint: z
+    .string()
+    .default("")
+    .transform(normalizeEndpoint)
+    .transform((value) => value ?? "Invalid endpoint")
+    .catch("Invalid endpoint"),
   codexContextSize: contextSizeSchema.catch(DEFAULT_SETTINGS.codexContextSize),
   claudeContextSize: contextSizeSchema.catch(
     DEFAULT_SETTINGS.claudeContextSize,
@@ -140,6 +207,20 @@ export function applySettingsEdit(
   }
   if (edit.autoStart !== undefined) next.autoStart = edit.autoStart;
   if (edit.showMeter !== undefined) next.showMeter = edit.showMeter;
+  if (edit.codexEnabled !== undefined) next.codexEnabled = edit.codexEnabled;
+  if (edit.claudeEnabled !== undefined) next.claudeEnabled = edit.claudeEnabled;
+  if (edit.claudeEndpoint !== undefined) {
+    const endpoint = normalizeEndpoint(edit.claudeEndpoint);
+    if (endpoint === null) errors.claudeEndpoint = ENDPOINT_ERROR;
+    else next.claudeEndpoint = endpoint;
+  }
+  if (next.claudeEndpoint && claudeUpstream(next) === null) {
+    if (edit.claudeEndpoint !== undefined) errors.claudeEndpoint ??= LOOP_ERROR;
+    else if (claudeUpstream(current) !== null) {
+      if (next.port !== current.port) errors.port = LOOP_ERROR;
+      else errors.host = LOOP_ERROR;
+    }
+  }
   for (const field of ["codexContextSize", "claudeContextSize"] as const) {
     const text = edit[field];
     if (text === undefined) continue;

@@ -56,6 +56,11 @@ config file with the default size set for its provider (Codex, Claude Code)
 and reloads bili; the settings page edits that file.
 Details: [SPEC-context-size.md](SPEC-context-size.md).
 
+The [provider routing specification](SPEC-provider-routing.md) covers independent
+Codex and Claude Code switches, per-provider meter visibility, a Claude Code
+endpoint override and the settings layout.
+Both providers default to enabled. See the [implementation plan](docs/PLAN-provider-routing.md).
+
 ## Tech stack and project structure
 
 Target bb 0.52.0 with its matching `@get-bb/plugin-sdk`, TypeScript, React and the local `bili` CLI. The reference CLI version is 0.1.219. Use bb's settings section and native control styles.
@@ -111,12 +116,12 @@ Use the Node.js test runner for automated tests in `tests/`. Cover every state i
 
 - **Always** validate settings on the server, pass CLI arguments separately, and check ownership before stopping a process.
 - **Ask first** before adding runtime dependencies or expanding host access beyond the local bb machine.
-- **Never** terminate an external process, expose credentials in the panel, or change global machine variables, certificates or provider configuration. Exception: the Codex provider process gets the bili proxy variables through bb's provider environment while a healthy bili answers ([SPEC-codex-env.md](SPEC-codex-env.md)); nothing is written to disk. Second exception: bili's own config file gets per-model context sizes, automatically or from the settings editor ([SPEC-context-size.md](SPEC-context-size.md)).
+- **Never** terminate an external process, expose credentials in the panel, or change global machine variables, certificates or provider configuration. Exception: enabled local Codex and Claude Code processes get provider-specific variables while a healthy bili answers ([SPEC-provider-routing.md](SPEC-provider-routing.md)); nothing is written to disk. Second exception: bili's own config file gets per-model context sizes, automatically or from the settings editor ([SPEC-context-size.md](SPEC-context-size.md)).
 
 ## Deferred
 
 - Login services would run bili without bb. Automatic start inside the plugin is implemented by [SPEC-autostart.md](SPEC-autostart.md).
-- Claude environment injection, `bili codex` extras (codex arguments, `CODEX_HOME` overlay), hooks and MCP setup belong to a separate integration. Codex environment injection is implemented by [SPEC-codex-env.md](SPEC-codex-env.md).
+- `bili codex` extras (codex arguments, `CODEX_HOME` overlay), hooks and MCP setup belong to a separate integration.
 - Installing or updating bili, managing multiple instances and browsing historical logs go beyond control of one local server.
 
 ## Open questions

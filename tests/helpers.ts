@@ -123,6 +123,9 @@ export function settingsFor(
     logLevel,
     autoStart: false,
     showMeter: true,
+    codexEnabled: true,
+    claudeEnabled: true,
+    claudeEndpoint: "",
     codexContextSize: 230,
     claudeContextSize: 400,
   };

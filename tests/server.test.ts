@@ -63,6 +63,9 @@ test("with automatic start off, loading and opening the page never start bili", 
       logLevel: "info",
       autoStart: false,
       showMeter: true,
+      codexEnabled: true,
+      claudeEnabled: true,
+      claudeEndpoint: "",
       codexContextSize: 230,
       claudeContextSize: 400,
     });
@@ -118,6 +121,8 @@ test("settings survive a reload", async () => {
       host: "localhost",
       port: String(port),
       logLevel: "debug",
+      codexEnabled: false,
+      claudeEndpoint: "https://gateway.test/api",
     });
     assert.equal(saved.ok, true);
     const next = await harness.lifecycle.reload(factory);
@@ -129,8 +134,11 @@ test("settings survive a reload", async () => {
       host: "localhost",
       port,
       logLevel: "debug",
+      codexEnabled: false,
+      claudeEndpoint: "https://gateway.test/api",
       autoStart: false,
       showMeter: true,
+      claudeEnabled: true,
       codexContextSize: 230,
       claudeContextSize: 400,
     });
@@ -158,6 +166,9 @@ test("saves sent together all apply, and a new address is checked without starti
       logLevel: "debug",
       autoStart: false,
       showMeter: true,
+      codexEnabled: true,
+      claudeEnabled: true,
+      claudeEndpoint: "",
       codexContextSize: 230,
       claudeContextSize: 400,
     };

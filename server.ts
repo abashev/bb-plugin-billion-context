@@ -51,6 +51,9 @@ const settingsSchema = z.object({
   logLevel: logLevelSchema,
   autoStart: z.boolean(),
   showMeter: z.boolean(),
+  codexEnabled: z.boolean(),
+  claudeEnabled: z.boolean(),
+  claudeEndpoint: z.string(),
   codexContextSize: z.number().nullable(),
   claudeContextSize: z.number().nullable(),
 });
@@ -94,6 +97,7 @@ const settingsErrorsSchema = z.object({
   host: z.string().optional(),
   port: z.string().optional(),
   logLevel: z.string().optional(),
+  claudeEndpoint: z.string().optional(),
   codexContextSize: z.string().optional(),
   claudeContextSize: z.string().optional(),
 });
@@ -162,6 +166,9 @@ export const rpcContract = defineRpcContract({
       logLevel: logLevelSchema.optional(),
       autoStart: z.boolean().optional(),
       showMeter: z.boolean().optional(),
+      codexEnabled: z.boolean().optional(),
+      claudeEnabled: z.boolean().optional(),
+      claudeEndpoint: z.string().optional(),
       codexContextSize: z.string().optional(),
       claudeContextSize: z.string().optional(),
     }),

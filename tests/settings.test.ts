@@ -14,6 +14,9 @@ test("defaults to 127.0.0.1:18787 with Info logging, automatic start, the meter 
     logLevel: "info",
     autoStart: true,
     showMeter: true,
+    codexEnabled: true,
+    claudeEnabled: true,
+    claudeEndpoint: "",
     codexContextSize: 230,
     claudeContextSize: 400,
   });
@@ -37,6 +40,9 @@ test("keeps valid stored fields and replaces broken ones", () => {
       logLevel: "debug",
       autoStart: false,
       showMeter: false,
+      codexEnabled: true,
+      claudeEnabled: true,
+      claudeEndpoint: "",
       codexContextSize: 230,
       claudeContextSize: null,
     },
@@ -173,4 +179,59 @@ test("rejects context sizes that are not whole thousands from 1 to 100000", () =
     applySettingsEdit(DEFAULT_SETTINGS, { codexContextSize: "100000" }).ok,
     true,
   );
+});
+
+test("keeps disabled providers, cleared sizes and normalized Claude endpoints", () => {
+  const edit = {
+    codexEnabled: false,
+    claudeEnabled: false,
+    claudeContextSize: "",
+    claudeEndpoint: "  https://gateway.test:8443/api/// ",
+  };
+  const expected = {
+    ...DEFAULT_SETTINGS,
+    ...edit,
+    claudeContextSize: null,
+    claudeEndpoint: "https://gateway.test:8443/api",
+  };
+  assert.deepEqual(applySettingsEdit(DEFAULT_SETTINGS, edit), {
+    ok: true,
+    settings: expected,
+  });
+  assert.deepEqual(parseStoredSettings(expected), expected);
+  for (const endpoint of [
+    "",
+    "http://localhost:9001/api",
+    "http://[::1]:9001",
+  ]) {
+    assert.deepEqual(
+      applySettingsEdit(expected, { claudeEndpoint: endpoint }),
+      { ok: true, settings: { ...expected, claudeEndpoint: endpoint } },
+    );
+  }
+});
+
+test("rejects unsafe endpoints, including loops after changing the listener", () => {
+  const settings = { ...DEFAULT_SETTINGS, port: 8991 };
+  for (const claudeEndpoint of [
+    "api.foo",
+    "https://",
+    "https:///foo",
+    "http://gateway.test",
+    "https://user:pass@g.test",
+    "https://g.test?",
+    "https://g.test#frag",
+    "https://g.test:0",
+    "https://g.test:66000",
+    "http://localhost:8991/abc",
+    "http://127.0.0.1:8991",
+  ]) {
+    const result = applySettingsEdit(settings, { claudeEndpoint });
+    assert.ok(!result.ok && result.errors.claudeEndpoint, claudeEndpoint);
+  }
+  const result = applySettingsEdit(
+    { ...settings, claudeEndpoint: "http://localhost:8992" },
+    { port: "8992" },
+  );
+  assert.ok(!result.ok && result.errors.port);
 });
