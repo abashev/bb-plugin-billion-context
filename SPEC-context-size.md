@@ -46,8 +46,12 @@ table, as described above. See [SPEC.md](SPEC.md),
     `codexContextSize`, default 230 (230,000 tokens);
   - **Claude Code** (`claude-code`): "Default context size", stored as
     `claudeContextSize`, default 400 (400,000 tokens).
+  - **Kimi Code** (`acp-kimi-code`) stores `kimiContextSize`, default `auto`.
+    In auto mode use the latest usage event's positive integer
+    `modelContextWindow` in tokens. Retry on the next answer if missing.
+    Kimi uses the same MITM route key as Codex.
 - A provider that is not connected has no row; its stored value is kept.
-- Each row is a number field in thousands of tokens with a small `k`
+- Each row accepts a number in thousands of tokens with a small `k`
   to the right of the field (`200` means 200,000), saved on blur like Host
   and Port: a whole number from 1 to 100000, or empty. Empty means "do not
   add models of this provider". The file gets the value × 1000.
@@ -58,8 +62,8 @@ table, as described above. See [SPEC.md](SPEC.md),
 ### Adding models for enabled providers
 
 - The plugin server listens to bb's `thread.idle` event (a turn finished).
-  For a thread it has not checked yet whose provider is `codex` or
-  `claude-code` with routing enabled and a non-empty default, it reads the thread's latest
+  For a thread it has not checked yet whose provider is `codex`,
+  `acp-kimi-code` or `claude-code` with routing enabled and a non-empty default, it reads the thread's latest
   `thread/contextWindowUsage/updated` event for `providerThreadId` (the
   bili session id). No such event yet: the thread stays unchecked and is
   tried on its next answer.
@@ -160,7 +164,7 @@ table, as described above. See [SPEC.md](SPEC.md),
   environment (`GET /__bili/config` returns `path`).
 - `output` (max output tokens) declarations.
 - Removing or updating entries the plugin added; sizes for providers other
-  than Codex and Claude Code.
+  than Codex, Claude Code and Kimi Code.
 - Fixing bili itself (recognise Codex by `originator=bb`, drop the Claude
   cap for Opus 5.5) — an upstream issue.
 
@@ -171,7 +175,7 @@ table, as described above. See [SPEC.md](SPEC.md),
    under `mitm://chatgpt.com` (`https://chatgpt.com` left it at 1050000);
    Claude Code through `/bili/https://api.anthropic.com` picked it up under
    `https://api.anthropic.com` (`windowSource: configured`, 1000000).
-   Follow [provider routing](SPEC-provider-routing.md). Codex uses the
+   Follow [provider routing](SPEC-provider-routing.md). Codex and Kimi Code use the
    session host and port under `mitm://`. Claude Code uses the effective
    upstream URL including any path prefix. Existing keys stay in the file
    until the user edits them.

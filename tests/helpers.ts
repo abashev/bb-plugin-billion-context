@@ -128,9 +128,11 @@ export function settingsFor(
     showMeter: true,
     codexEnabled: true,
     claudeEnabled: true,
+    kimiEnabled: true,
     claudeEndpoint: "",
     codexContextSize: 230,
     claudeContextSize: 400,
+    kimiContextSize: "auto",
   };
 }
 

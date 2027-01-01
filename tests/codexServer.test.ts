@@ -171,6 +171,18 @@ test("nothing is contributed when bili cannot be used", async (t) => {
     try {
       assert.deepEqual(await env(), []);
       assert.match((await health()) ?? "", /no certificate at .*combined-ca/);
+      const kimi =
+        harness.inspection.registrations.providerEnvResolvers.get(
+          "acp-kimi-code",
+        )!;
+      assert.deepEqual(
+        await kimi({
+          hostId: LOCAL_HOST_ID,
+          threadId: "thr_kimi",
+          projectId: null,
+        }),
+        [],
+      );
     } finally {
       await harness.lifecycle.dispose();
       await close(bili);
@@ -236,7 +248,7 @@ test("the origin is the probed address even if settings change meanwhile", async
   }
 });
 
-test("only Codex and Claude Code get an environment", async () => {
+test("only Codex, Claude Code and Kimi Code get an environment", async () => {
   const port = await freePort();
   const install = fakeBiliInstall();
   const { harness } = await loadPlugin(port, install);
@@ -245,11 +257,11 @@ test("only Codex and Claude Code get an environment", async () => {
       harness.inspection.registrations;
     assert.deepEqual(
       [...providerEnvResolvers.keys()],
-      ["codex", "claude-code"],
+      ["codex", "claude-code", "acp-kimi-code"],
     );
     assert.deepEqual(
       [...providerEnvHealthResolvers.keys()],
-      ["codex", "claude-code"],
+      ["codex", "claude-code", "acp-kimi-code"],
     );
   } finally {
     await harness.lifecycle.dispose();
@@ -361,4 +373,71 @@ test("a broken stored override blocks only Claude without exposing credentials",
   assert.doesNotMatch(JSON.stringify(await call("refresh")), /secret/);
   await call("saveSettings", { claudeEndpoint: "" });
   assert.equal((await claude()).length, 2);
+});
+
+test("Kimi uses the local HTTPS proxy without changing its OAuth scope", async (t) => {
+  const port = await freePort();
+  const install = fakeBiliInstall();
+  t.after(install.cleanup);
+  const { harness, call, env } = await loadPlugin(port, install);
+  t.after(() => harness.lifecycle.dispose());
+  const { providerEnvResolvers, providerEnvHealthResolvers } =
+    harness.inspection.registrations;
+  const kimi = (hostId = LOCAL_HOST_ID) =>
+    providerEnvResolvers.get("acp-kimi-code")!({
+      hostId,
+      threadId: "thr_kimi",
+      projectId: null,
+    });
+  const health = () =>
+    providerEnvHealthResolvers.get("acp-kimi-code")!({ hostId: LOCAL_HOST_ID });
+  assert.deepEqual(await kimi(), []);
+  const bili = await listenExternalBili(port);
+  t.after(() => close(bili));
+  assert.deepEqual(await kimi("remote"), []);
+  const origin = `http://${HOST}:${port}`;
+  const entries = await kimi();
+  // The fake host exposes the raw resolver, bypassing bb's env validation.
+  for (const { name } of entries) assert.match(name, /^[A-Z_][A-Z0-9_]*$/);
+  assert.deepEqual(
+    Object.fromEntries(entries.map(({ name, value }) => [name, value])),
+    {
+      HTTPS_PROXY: origin,
+      SSL_CERT_FILE: install.combinedCa,
+      NODE_EXTRA_CA_CERTS: install.combinedCa,
+    },
+  );
+  assert.equal(
+    (await health())?.statusMessage,
+    `Kimi Code → bili at ${origin}`,
+  );
+  assert.equal((await call("refresh")).kimi.routed, true);
+  await call("saveSettings", { kimiEnabled: false });
+  assert.deepEqual(await kimi(), []);
+  assert.equal(await health(), null);
+  assert.equal((await call("refresh")).kimi.routed, false);
+  assert.equal((await env()).length, 4);
+});
+
+test("managed bili keeps user domains and handles Kimi endpoints", async (t) => {
+  const port = await freePort();
+  const install = fakeBiliInstall();
+  t.after(install.cleanup);
+  const { harness, call } = await loadPlugin(
+    port,
+    install,
+    fakeBiliOptions({
+      BILI_MITM_DOMAINS: "gateway.example",
+      FAKE_BILI_PRINT_DOMAINS: "1",
+    }),
+  );
+  t.after(() => harness.lifecycle.dispose());
+  await call("start");
+  await waitFor(
+    () => call("getState"),
+    (view) =>
+      view.server.logs.some(({ text }) =>
+        text.includes("domains=gateway.example,api.kimi.com,api.kimi.ai"),
+      ),
+  );
 });

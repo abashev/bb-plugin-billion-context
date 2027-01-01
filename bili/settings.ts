@@ -21,6 +21,7 @@ export type Settings = {
   showMeter: boolean;
   codexEnabled: boolean;
   claudeEnabled: boolean;
+  kimiEnabled: boolean;
   claudeEndpoint: string;
   /**
    * Context size, in thousands of tokens, the plugin gives a Codex model it
@@ -29,6 +30,7 @@ export type Settings = {
   codexContextSize: number | null;
   /** The same for Claude Code models. */
   claudeContextSize: number | null;
+  kimiContextSize: number | "auto" | null;
 };
 
 export type SettingsField = keyof Settings;
@@ -42,9 +44,11 @@ export type SettingsEdit = {
   showMeter?: boolean;
   codexEnabled?: boolean;
   claudeEnabled?: boolean;
+  kimiEnabled?: boolean;
   claudeEndpoint?: string;
   codexContextSize?: string;
   claudeContextSize?: string;
+  kimiContextSize?: string;
 };
 
 export type SettingsErrors = Partial<Record<SettingsField, string>>;
@@ -60,9 +64,12 @@ export const DEFAULT_SETTINGS: Settings = {
   showMeter: true,
   codexEnabled: true,
   claudeEnabled: true,
+  kimiEnabled: true,
   claudeEndpoint: "",
   codexContextSize: 230,
   claudeContextSize: 400,
+  // Kimi models have different context windows. Use the exact window reported by ACP.
+  kimiContextSize: "auto",
 };
 
 const ENDPOINT_ERROR =
@@ -109,9 +116,9 @@ export function providerEnabled(
   settings: Settings,
   providerId: string,
 ): boolean {
-  return providerId === "codex"
-    ? settings.codexEnabled
-    : providerId === "claude-code" && settings.claudeEnabled;
+  if (providerId === "codex") return settings.codexEnabled;
+  if (providerId === "claude-code") return settings.claudeEnabled;
+  return providerId === "acp-kimi-code" && settings.kimiEnabled;
 }
 
 const HOST_ERROR =
@@ -164,6 +171,7 @@ const storedSettingsSchema = z.object({
   showMeter: z.boolean().catch(DEFAULT_SETTINGS.showMeter),
   codexEnabled: z.boolean().catch(true),
   claudeEnabled: z.boolean().catch(true),
+  kimiEnabled: z.boolean().catch(true),
   claudeEndpoint: z
     .string()
     .default("")
@@ -174,6 +182,9 @@ const storedSettingsSchema = z.object({
   claudeContextSize: contextSizeSchema.catch(
     DEFAULT_SETTINGS.claudeContextSize,
   ),
+  kimiContextSize: contextSizeSchema
+    .or(z.literal("auto"))
+    .catch(DEFAULT_SETTINGS.kimiContextSize),
 });
 
 /** Reads a stored value, falling back to defaults field by field. */
@@ -208,6 +219,7 @@ export function applySettingsEdit(
   if (edit.autoStart !== undefined) next.autoStart = edit.autoStart;
   if (edit.showMeter !== undefined) next.showMeter = edit.showMeter;
   if (edit.codexEnabled !== undefined) next.codexEnabled = edit.codexEnabled;
+  if (edit.kimiEnabled !== undefined) next.kimiEnabled = edit.kimiEnabled;
   if (edit.claudeEnabled !== undefined) next.claudeEnabled = edit.claudeEnabled;
   if (edit.claudeEndpoint !== undefined) {
     const endpoint = normalizeEndpoint(edit.claudeEndpoint);
@@ -221,9 +233,17 @@ export function applySettingsEdit(
       else errors.host = LOOP_ERROR;
     }
   }
-  for (const field of ["codexContextSize", "claudeContextSize"] as const) {
+  for (const field of [
+    "codexContextSize",
+    "claudeContextSize",
+    "kimiContextSize",
+  ] as const) {
     const text = edit[field];
     if (text === undefined) continue;
+    if (field === "kimiContextSize" && text.trim().toLowerCase() === "auto") {
+      next.kimiContextSize = "auto";
+      continue;
+    }
     const size = contextSizeTextSchema.safeParse(text);
     if (size.success) next[field] = size.data;
     else errors[field] = CONTEXT_SIZE_ERROR;

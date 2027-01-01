@@ -83,15 +83,16 @@ type FieldErrors = {
   claudeEndpoint?: string;
   codexContextSize?: string;
   claudeContextSize?: string;
+  kimiContextSize?: string;
 };
 
-type ContextProvider = "codex" | "claude-code";
+type ContextProvider = "codex" | "claude-code" | "acp-kimi-code";
 
 const PROVIDER_ROWS: {
   provider: ContextProvider;
-  enabled: "codexEnabled" | "claudeEnabled";
+  enabled: "codexEnabled" | "claudeEnabled" | "kimiEnabled";
   title: string;
-  field: "codexContextSize" | "claudeContextSize";
+  field: "codexContextSize" | "claudeContextSize" | "kimiContextSize";
 }[] = [
   {
     provider: "codex",
@@ -104,6 +105,12 @@ const PROVIDER_ROWS: {
     enabled: "claudeEnabled",
     title: "Claude Code",
     field: "claudeContextSize",
+  },
+  {
+    provider: "acp-kimi-code",
+    enabled: "kimiEnabled",
+    title: "Kimi Code",
+    field: "kimiContextSize",
   },
 ];
 
@@ -230,11 +237,11 @@ function BiliSettings() {
       saved = result.ok;
       setErrors((current) => {
         const next = { ...current };
-        if (result.ok && edit.codexEnabled === false)
-          delete next.codexContextSize;
-        if (result.ok && edit.claudeEnabled === false) {
-          delete next.claudeContextSize;
-          delete next.claudeEndpoint;
+        if (result.ok) {
+          for (const row of PROVIDER_ROWS) {
+            if (edit[row.enabled] === false) delete next[row.field];
+          }
+          if (edit.claudeEnabled === false) delete next.claudeEndpoint;
         }
         for (const field of fields) {
           if (result.ok) delete next[field];
@@ -390,7 +397,12 @@ function BiliSettings() {
         contextProviders.includes(row.provider),
       ).map((row) => {
         const enabled = settings[row.enabled];
-        const route = row.provider === "codex" ? codex : view.claude;
+        const route =
+          row.provider === "codex"
+            ? codex
+            : row.provider === "acp-kimi-code"
+              ? view.kimi
+              : view.claude;
         return (
           <SettingsList key={row.provider} title={row.title}>
             <SettingsListItem
@@ -409,7 +421,11 @@ function BiliSettings() {
               <>
                 <SettingsListItem
                   title="Default context size"
-                  description="Thousands of tokens for new models. Leave empty to skip automatic additions."
+                  description={
+                    row.provider === "acp-kimi-code"
+                      ? "Use auto for the model’s reported window, enter thousands of tokens, or leave empty to skip automatic additions."
+                      : "Thousands of tokens for new models. Leave empty to skip automatic additions."
+                  }
                   error={errors[row.field]}
                   control={
                     <div className="flex items-center gap-1.5">
@@ -418,11 +434,19 @@ function BiliSettings() {
                         saved={String(settings[row.field] ?? "")}
                         disabled={false}
                         invalid={errors[row.field] !== undefined}
-                        inputMode="numeric"
+                        inputMode={
+                          row.provider === "acp-kimi-code"
+                            ? undefined
+                            : "numeric"
+                        }
                         onCommit={(value) => save({ [row.field]: value })}
                         className="w-16 text-right tabular-nums"
                       />
-                      <span className="text-xs text-subtle-foreground">k</span>
+                      {settings[row.field] !== "auto" && (
+                        <span className="text-xs text-subtle-foreground">
+                          k
+                        </span>
+                      )}
                     </div>
                   }
                 />
@@ -450,7 +474,7 @@ function BiliSettings() {
                   }
                   title={route.message}
                   description={
-                    row.provider === "codex" && codex.certPath
+                    row.provider !== "claude-code" && codex.certPath
                       ? `Certificate: ${codex.certPath}`
                       : undefined
                   }
@@ -603,7 +627,7 @@ function useBiliConfig(view: View | null) {
       description={
         <>
           Adjust a model&apos;s <code>context</code> under{" "}
-          <code>providers.&lt;route&gt;.models</code>. Codex uses{" "}
+          <code>providers.&lt;route&gt;.models</code>. Codex and Kimi Code use{" "}
           <code>mitm://&lt;host&gt;</code> and Claude Code uses its full
           endpoint. After an endpoint change, update existing entries here.{" "}
           <code>{config.path}</code>

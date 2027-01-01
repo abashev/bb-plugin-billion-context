@@ -61,7 +61,9 @@ function sizerFor(
       ((id) => (id === "codex" ? CODEX_DEFAULT : null)),
     session: async () => {
       calls.session += 1;
-      return overrides.session === undefined ? SESSION : overrides.session;
+      return overrides.session === null
+        ? null
+        : { id: overrides.session ?? SESSION, modelWindow: null };
     },
     sessions: async () => {
       calls.sessions += 1;
@@ -214,6 +216,7 @@ async function loadPlugin(
   port: number,
   configPath: string,
   stored: Record<string, unknown> = {},
+  modelWindow = () => 258400,
 ) {
   const host = createFakePluginHost({
     pluginId: "billion-context",
@@ -221,6 +224,7 @@ async function loadPlugin(
       providers: {
         list: async () => [
           { id: "codex", available: true },
+          { id: "acp-kimi-code", available: true },
           { id: "claude-code", available: false },
           { id: "gemini", available: true },
         ],
@@ -235,7 +239,7 @@ async function loadPlugin(
                 contextWindowUsage: {
                   estimated: false,
                   usedTokens: 1000,
-                  modelContextWindow: 258400,
+                  modelContextWindow: modelWindow(),
                 },
               },
             },
@@ -313,13 +317,13 @@ test("an empty default never touches bili or the file", async () => {
   }
 });
 
-test("only connected providers with a default get a settings row", async () => {
+test("only connected supported providers get a settings row", async () => {
   const port = await freePort();
   const { harness } = await loadPlugin(port, tempConfig());
   try {
     assert.deepEqual(
       await harness.behavior.callRpc("getContextProviders", null),
-      ["codex"],
+      ["codex", "acp-kimi-code"],
     );
   } finally {
     await harness.lifecycle.dispose();
@@ -550,4 +554,36 @@ test("the switch refuses a different file or invalid compression settings", asyn
     assert.equal(result.ok, false);
     assert.equal(readFileSync(file, "utf8"), text);
   }
+});
+
+test("Kimi uses the exact ACP window unless overridden, cleared or disabled", async (t) => {
+  for (const [stored, expected] of [
+    [{}, 258400],
+    [{ kimiContextSize: 128 }, 128000],
+    [{ kimiContextSize: null }, null],
+    [{ kimiEnabled: false }, null],
+  ] as const) {
+    const port = await freePort();
+    const seen = await listenBili(port);
+    const file = tempConfig();
+    const { harness, idle } = await loadPlugin(port, file, stored);
+    t.after(() => harness.lifecycle.dispose());
+    await idle("acp-kimi-code");
+    if (expected === null) assert.deepEqual(seen, []);
+    else assert.equal(lunaUnder(file, "mitm://chatgpt.com"), expected);
+  }
+});
+
+test("Kimi retries auto sizing when ACP has no usable window yet", async (t) => {
+  const port = await freePort();
+  const seen = await listenBili(port);
+  const file = tempConfig();
+  let window = 0;
+  const { harness, idle } = await loadPlugin(port, file, {}, () => window);
+  t.after(() => harness.lifecycle.dispose());
+  await idle("acp-kimi-code");
+  assert.deepEqual(seen, []);
+  window = 262144;
+  await idle("acp-kimi-code");
+  assert.equal(lunaUnder(file, "mitm://chatgpt.com"), window);
 });

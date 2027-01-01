@@ -254,6 +254,7 @@ test("meter history and updates follow both switches independently", async (t) =
   const { call, harness, bili } = await setup({
     [THREAD]: SESSION,
     "claude-code": SESSION,
+    "acp-kimi-code": SESSION,
     other: SESSION,
   });
   t.after(() => harness.lifecycle.dispose());
@@ -273,6 +274,7 @@ test("meter history and updates follow both switches independently", async (t) =
       );
   };
   await check("other", false);
+  await check("acp-kimi-code", true);
   await call("saveSettings", { codexEnabled: false });
   assert.deepEqual(
     harness.inspection.realtimeSignals.find((s) => s.channel === METER_CHANNEL)
@@ -287,6 +289,7 @@ test("meter history and updates follow both switches independently", async (t) =
   await call("saveSettings", { showMeter: true, claudeEnabled: false });
   await check(THREAD, true);
   await check("claude-code", false);
-  await call("saveSettings", { claudeEnabled: true });
+  await call("saveSettings", { claudeEnabled: true, kimiEnabled: false });
+  await check("acp-kimi-code", false);
   await check("claude-code", true);
 });

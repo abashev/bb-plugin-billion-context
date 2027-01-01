@@ -27,10 +27,10 @@ Then open **Settings → Installed plugins → Billion Context**.
 
 ## Using it
 
-Each connected provider has a **Use for this provider** switch. Codex and
-Claude Code both default to on. New local provider processes use a healthy
-bili, including one started outside bb. No bili client plugins, hooks or MCP
-setup are required.
+Each connected provider has a **Use for this provider** switch. Codex,
+Claude Code and Kimi Code all default to on. New local provider processes
+use a healthy bili, including one started outside bb. No bili client plugins,
+hooks or MCP setup are required.
 
 Switching a provider off hides its other controls and its meters in open
 threads. It also stops automatic model additions for that provider. Saved
@@ -66,12 +66,12 @@ Settings:
 - **Start automatically** (default on) — see below.
 - **Show context meter** (default on) — see below.
 - **Show compression markers in chat** (default off) controls ACP status
-  and error messages for both providers. Compression and recovery keep
+  and error messages for all three providers. Compression and recovery keep
   working either way. The switch saves `compress.visibilityMarkers` in
   the shared **bili config** and asks bili to reload it without a restart.
   Save or cancel pending JSON edits before using the switch.
-- **Default context size** for Codex (default 230k) and Claude Code
-  (default 400k), shown for connected providers — see below.
+- **Default context size** for Codex (default 230k), Claude Code
+  (default 400k) and Kimi Code (default auto), shown for connected providers — see below.
 
 ### Automatic start
 
@@ -124,21 +124,23 @@ Claude models are capped at 200,000. bili lets a declaration in its config file
 (the file the running bili reports; by default
 `~/.config/billion-context/billion-context.json`, or `BILI_CONFIG_FILE` /
 `XDG_CONFIG_HOME`) win over its guess:
-`providers.<route>.models.<model>.context`. Codex uses `mitm://<host>` from the
+`providers.<route>.models.<model>.context`. Codex and Kimi Code use `mitm://<host>` from the
 session upstream, including its port when present. Claude Code uses the
 full upstream endpoint, including any path prefix. Changing the endpoint
 leaves old keys in place. Edit or remove them in **bili config** as needed.
 
-The settings page has a **Default context size** row, in thousands of
-tokens, for each connected provider the plugin knows: Codex (default `230`)
-and Claude Code (default `400`). After a thread's first answer the plugin
-reads the session from `GET /__bili/sessions`. For an enabled provider it
-adds a missing context on that provider's route with the configured
-default × 1000 and calls `POST /__bili/config/reload`. An existing value is
-never changed; an empty default adds nothing. Each thread is checked once
-per plugin load; later answers cost nothing. The first turn of a new model
-still uses bili's guess. A file that is not strict JSON (comments, trailing
-commas) is never rewritten; the plugin log says so once.
+Each connected provider has a **Default context size** setting. Enter a
+size in thousands of tokens or leave it empty to skip automatic additions.
+Codex defaults to `230`, Claude Code to `400` and Kimi Code to `auto`.
+
+After a thread's first answer the plugin reads the session from
+`GET /__bili/sessions`. For an enabled provider it adds a missing context
+on that provider's route and calls `POST /__bili/config/reload`. It keeps
+existing values. In auto mode the plugin waits for ACP to report a window
+before checking the session. It checks each thread once per plugin load.
+The first turn of a new model still uses bili's guess. If the file contains
+comments, trailing commas or other invalid JSON, the plugin leaves it
+untouched and logs a warning once.
 
 To fix a size, edit the file in the **bili config** editor below the rows
 (**Cancel**, **Save**; **Insert example** appears only while the file is
@@ -175,6 +177,25 @@ When routing is active, bb sets `ANTHROPIC_BASE_URL` to
 together. Profiles and sign-in stay with Claude Code. If bili is unavailable,
 the plugin sets neither variable and Claude uses its own endpoint and
 compaction settings. See [Provider routing](SPEC-provider-routing.md).
+
+### Kimi Code threads
+
+Connect **Kimi Code** (`acp-kimi-code`) in bb. When the plugin starts bili it
+adds `api.kimi.ai` and `api.kimi.com` to the process's `BILI_MITM_DOMAINS`.
+For an external bili, include the Kimi host in its `mitm.domains` or
+`BILI_MITM_DOMAINS`. Include your custom HTTPS host there if you use one.
+The green status confirms the proxy and certificate are available. An
+unlisted host can pass through the proxy without compression.
+
+New local Kimi processes receive `HTTPS_PROXY` pointing at
+bili, plus `SSL_CERT_FILE` and `NODE_EXTRA_CA_CERTS` pointing at its combined
+CA bundle. The plugin leaves Kimi's API URL, credentials and OAuth profile
+alone. Running processes keep their environment.
+
+With **Default context size** set to `auto`, the plugin uses the window Kimi
+reports via ACP after a turn. It waits for a positive token count before
+adding a missing model. A number sets thousands of tokens and an empty field
+skips automatic entries. Existing entries always win.
 
 ### Codex threads
 

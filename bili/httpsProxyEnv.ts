@@ -1,5 +1,4 @@
-// Codex environment: where bili keeps its certificates and which variables
-// route a Codex process through the proxy.
+// Certificate lookup and HTTPS proxy settings for Codex and Kimi Code.
 //
 // The certificate lookup repeats bili's own rules (bili 0.1.219,
 // `dataChannel()` / `dataDirName()` / `resolveCombinedCaPath()`): the folder
@@ -24,7 +23,7 @@ export type BiliCerts = {
   rootCa: string;
 };
 
-export type CodexEnvEntry = {
+export type ProxyEnvEntry = {
   name: string;
   value: string;
   reason: string;
@@ -64,21 +63,28 @@ export function locateBiliCerts(executable: string, env: Env): BiliCerts {
   };
 }
 
-/** Variables for a Codex process that should talk through bili at `origin`. */
-export function codexEnvEntries(
+export function httpsProxyEntries(
+  provider: "codex" | "acp-kimi-code",
   origin: string,
   certs: BiliCerts,
-): CodexEnvEntry[] {
+): ProxyEnvEntry[] {
   const reason = `billion-context proxy at ${origin}`;
-  const entry = (name: string, value: string): CodexEnvEntry => ({
+  const entry = (name: string, value: string): ProxyEnvEntry => ({
     name,
     value,
     reason,
     recordValue: true,
   });
-  return [
+  const common = [
     entry("HTTPS_PROXY", origin),
     entry("SSL_CERT_FILE", certs.combinedCa),
+  ];
+  // Match `bili kimi`. Changing KIMI_CODE_BASE_URL would change the OAuth
+  // credential scope. bb rejects the entire list for a lowercase env name.
+  if (provider === "acp-kimi-code")
+    return [...common, entry("NODE_EXTRA_CA_CERTS", certs.combinedCa)];
+  return [
+    ...common,
     entry("NODE_EXTRA_CA_CERTS", certs.rootCa),
     entry("BILLION_CONTEXT_PROXY", origin),
   ];

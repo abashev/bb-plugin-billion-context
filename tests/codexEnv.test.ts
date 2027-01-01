@@ -10,10 +10,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import {
-  codexEnvEntries,
+  httpsProxyEntries,
   findExecutable,
   locateBiliCerts,
-} from "../bili/codexEnv.ts";
+} from "../bili/httpsProxyEnv.ts";
 
 function tempDir(): string {
   return mkdtempSync(path.join(tmpdir(), "bili-codex-env-"));
@@ -117,7 +117,7 @@ test("findExecutable searches PATH and accepts explicit paths", () => {
 });
 
 test("codex entries carry the proxy origin and both certificates", () => {
-  const entries = codexEnvEntries("http://127.0.0.1:4000", {
+  const entries = httpsProxyEntries("codex", "http://127.0.0.1:4000", {
     channel: "main",
     dataDir: "/d",
     combinedCa: "/d/ca/combined-ca.pem",
