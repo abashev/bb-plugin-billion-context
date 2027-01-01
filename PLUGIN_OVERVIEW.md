@@ -3,7 +3,7 @@ terminal, and see at a glance whether the proxy your agents talk to is up.
 
 ## What you get
 
-- Independent routing for local Codex and Claude Code processes, both on
+- Independent routing for local Codex, Claude Code and Kimi Code processes, all on
   by default. Claude Code can use a trusted gateway. Each provider switch
   also controls its context meter and automatic model additions.
 
@@ -26,7 +26,7 @@ terminal, and see at a glance whether the proxy your agents talk to is up.
   thread runs. It can be switched off in settings.
 - Context sizes in bili: after a thread's first answer the plugin adds a
   model bili's config file does not have yet, with the default size you set
-  for Codex or Claude Code; you fix sizes in the file's editor in settings.
+  for each provider. Kimi Code can use the model window reported by ACP.
 
 ## Before you start
 

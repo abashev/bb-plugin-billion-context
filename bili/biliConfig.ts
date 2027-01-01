@@ -25,8 +25,8 @@ const EXAMPLE_PROVIDERS: Record<string, Record<string, number>> = {
   },
 };
 
-/** Codex uses bili's HTTPS proxy. Its model key includes only the host and port. */
-export function codexRouteKey(upstreamOrigin: string): string | null {
+/** Codex and Kimi Code use bili's HTTPS proxy. Its model key includes only the host and port. */
+export function mitmRouteKey(upstreamOrigin: string): string | null {
   const host = URL.parse(upstreamOrigin)?.host;
   return host ? `mitm://${host}` : null;
 }

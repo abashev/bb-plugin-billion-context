@@ -4,7 +4,7 @@ Status: implemented
 
 ## Objective
 
-A bb user can choose independently whether new local Codex and Claude Code
+A bb user can choose independently whether new local Codex, Claude Code and Kimi Code
 processes use the installed bili proxy. Claude Code can use a trusted corporate
 gateway. Codex keeps its existing routing. Standalone terminal launches keep their
 existing environment. No `bili plugin install`, MCP registration or session
@@ -35,6 +35,11 @@ Claude Code
   Endpoint                  [https://api.anthropic.com]
   New Claude Code processes will use bili.
 
+Kimi Code
+  Use for this provider                          [on]
+  Default context size                        [auto]
+  New Kimi Code processes will use bili.
+
 bili config
   … existing shared editor …
 
@@ -42,7 +47,7 @@ Logs
   … output from the server started by this plugin …
 ```
 
-- Both switches default to **on** for fresh installs and upgrades.
+- All switches default to **on** for fresh installs and upgrades.
 - Only Claude Code has an **Endpoint** field. It starts empty with
   `https://api.anthropic.com` as a muted placeholder. Clearing the field
   restores this default.
@@ -55,18 +60,18 @@ Logs
 - **Default context size** retains the existing whole thousands of tokens
   (1 through 100000, with a `k` suffix). Empty disables automatic model
   additions only. Off also skips automatic additions for this provider,
-  including queued edits. Keep existing declarations intact. Write one key per new model. Codex uses
+  including queued edits. Keep existing declarations intact. Write one key per new model. Codex and Kimi Code use
   `mitm://<host[:port]>` from the session's upstream. Claude Code uses the
   effective endpoint, including its scheme, port and path prefix. Changing
   the endpoint never moves, deletes or copies declarations. Users can edit
   old or duplicate entries in **bili config**.
-- Keep the shared **bili config** editor visible even with both switches off.
+- Keep the shared **bili config** editor visible even with all switches off.
   **Logs** remains the last section, below the editor and all provider blocks.
   Preserve the existing visibility rules and retained tail after Stop.
 
 ### Context meter
 
-Show the meter in a Codex or Claude Code thread only when **Show context
+Show the meter in a Codex, Claude Code or Kimi Code thread only when **Show context
 meter** and **Use for this provider** are both on and bili has data for
 the thread. Turning a provider off immediately hides the meter in all its
 open threads, even when a running process still uses bili. Ignore late
@@ -76,10 +81,11 @@ provider's meters unchanged.
 
 ## Stored settings and endpoint validation
 
-| Provider ID   | Switch (default)     | Existing size             | Optional upstream base URL |
-| ------------- | -------------------- | ------------------------- | -------------------------- |
-| `codex`       | `codexEnabled` (on)  | `codexContextSize` (230)  | —                          |
-| `claude-code` | `claudeEnabled` (on) | `claudeContextSize` (400) | `claudeEndpoint` (empty)   |
+| Provider ID     | Switch (default)     | Existing size             | Optional upstream base URL |
+| --------------- | -------------------- | ------------------------- | -------------------------- |
+| `codex`         | `codexEnabled` (on)  | `codexContextSize` (230)  | —                          |
+| `claude-code`   | `claudeEnabled` (on) | `claudeContextSize` (400) | `claudeEndpoint` (empty)   |
+| `acp-kimi-code` | `kimiEnabled` (on)   | `kimiContextSize` (auto)  | —                          |
 
 Read missing fields independently on upgrade. Preserve explicit false,
 cleared sizes and unrelated settings across reloads. Store the Claude endpoint only
@@ -127,6 +133,15 @@ intact. Claude needs no bili CA files. Leave account selection,
 `CLAUDE_CONFIG_DIR` and authentication to bb and the selected profile.
 Without routing, leave Claude's own automatic compaction setting untouched.
 
+### Kimi Code
+
+Use the same certificate check as Codex. Set `HTTPS_PROXY` to the proxy
+origin and both `NODE_EXTRA_CA_CERTS` and
+`SSL_CERT_FILE` to the combined CA file. Keep Kimi's OAuth endpoint intact.
+Append `api.kimi.ai` and `api.kimi.com` to `BILI_MITM_DOMAINS` for the
+plugin's bili child. External proxies need the same hosts configured.
+The default size `auto` uses the session's reported ACP window in tokens.
+
 ### Codex
 
 Preserve [Codex routing](SPEC-codex-env.md), including
@@ -161,15 +176,16 @@ test credentials and free loopback ports from `tests/helpers.ts`. Never use
 the live default port. Check the settings page and real client launches in
 an isolated bb setup.
 
-1. Cover fresh and upgraded settings, all four switch combinations, reload,
+1. Cover fresh and upgraded settings, all eight switch combinations, reload,
    disconnect/reconnect, invalid edits and clearing each field independently.
-   Verify both switches default to on, saved values survive toggling and
+   Verify all switches default to on, saved values survive toggling and
    Logs is last. Only Claude Code shows an empty field with a muted URL.
 2. Verify exact contributions and health for local, remote, external,
-   stopped and unhealthy cases. Missing CA files affect Codex only.
+   stopped and unhealthy cases. Missing CA files affect Codex and Kimi Code.
    No stale route or lone `DISABLE_AUTO_COMPACT` survives a failed check.
 3. Check the existing Codex route and both the default and custom Claude
-   routes. Verify streaming and the intended upstream in each bili session.
+   routes. Check Kimi Code with its original OAuth endpoint.
+   Verify streaming and the intended upstream in each bili session.
    Clearing the Claude endpoint restores Anthropic on the next launch.
    Editing it never changes the Codex environment or arguments.
 4. Verify automatic context entries respect provider enablement, empty sizes
@@ -181,8 +197,8 @@ an isolated bb setup.
    no plugin variables. Stop retains its existing ownership guarantees.
 7. Open one thread per provider with meter data. Toggle each provider off
    and on and verify only its meter disappears and returns, including with
-   an update in flight. With **Show context meter** off, neither meter
-   appears. Turning it back on restores meters only for enabled providers.
+   an update in flight. With **Show context meter** off, no meters
+   appear. Turning it back on restores meters only for enabled providers.
 
 ## Boundaries
 

@@ -42,6 +42,8 @@ if (replacement) {
     "info",
     `args=${args.join(" ")} ACP_DEBUG=${process.env.ACP_DEBUG ?? ""}`,
   );
+  if (process.env.FAKE_BILI_PRINT_DOMAINS)
+    say("info", `domains=${process.env.BILI_MITM_DOMAINS}`);
   say("debug", "debug detail");
   say("warn", "warning detail");
   say("error", "error detail");

@@ -65,9 +65,11 @@ test("with automatic start off, loading and opening the page never start bili", 
       showMeter: true,
       codexEnabled: true,
       claudeEnabled: true,
+      kimiEnabled: true,
       claudeEndpoint: "",
       codexContextSize: 230,
       claudeContextSize: 400,
+      kimiContextSize: "auto",
     });
     assert.equal(initial.server.state.status, "checking");
     assert.deepEqual(initial.server.logs, []);
@@ -139,8 +141,10 @@ test("settings survive a reload", async () => {
       autoStart: false,
       showMeter: true,
       claudeEnabled: true,
+      kimiEnabled: true,
       codexContextSize: 230,
       claudeContextSize: 400,
+      kimiContextSize: "auto",
     });
     await next.harness.lifecycle.dispose();
   } finally {
@@ -168,9 +172,11 @@ test("saves sent together all apply, and a new address is checked without starti
       showMeter: true,
       codexEnabled: true,
       claudeEnabled: true,
+      kimiEnabled: true,
       claudeEndpoint: "",
       codexContextSize: 230,
       claudeContextSize: 400,
+      kimiContextSize: "auto",
     };
     assert.deepEqual((await call("getState")).settings, expected);
 

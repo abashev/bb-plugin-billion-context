@@ -16,9 +16,11 @@ test("defaults to 127.0.0.1:18787 with Info logging, automatic start, the meter 
     showMeter: true,
     codexEnabled: true,
     claudeEnabled: true,
+    kimiEnabled: true,
     claudeEndpoint: "",
     codexContextSize: 230,
     claudeContextSize: 400,
+    kimiContextSize: "auto",
   });
   assert.deepEqual(parseStoredSettings(undefined), DEFAULT_SETTINGS);
 });
@@ -42,9 +44,11 @@ test("keeps valid stored fields and replaces broken ones", () => {
       showMeter: false,
       codexEnabled: true,
       claudeEnabled: true,
+      kimiEnabled: true,
       claudeEndpoint: "",
       codexContextSize: 230,
       claudeContextSize: null,
+      kimiContextSize: "auto",
     },
   );
   // Settings saved before automatic start existed turn it on.
@@ -234,4 +238,33 @@ test("rejects unsafe endpoints, including loops after changing the listener", ()
     { port: "8992" },
   );
   assert.ok(!result.ok && result.errors.port);
+});
+
+test("Kimi accepts auto, manual sizes and an empty field independently", () => {
+  for (const [input, expected] of [
+    [" auto ", "auto"],
+    ["512", 512],
+    ["", null],
+  ] as const) {
+    const result = applySettingsEdit(DEFAULT_SETTINGS, {
+      kimiContextSize: input,
+      kimiEnabled: false,
+    });
+    assert.ok(result.ok);
+    assert.deepEqual(parseStoredSettings(result.settings), {
+      ...DEFAULT_SETTINGS,
+      kimiEnabled: false,
+      kimiContextSize: expected,
+    });
+  }
+  for (const input of ["0", "-1", "bad", "100001"]) {
+    assert.equal(
+      applySettingsEdit(DEFAULT_SETTINGS, { kimiContextSize: input }).ok,
+      false,
+    );
+  }
+  assert.equal(
+    applySettingsEdit(DEFAULT_SETTINGS, { codexContextSize: "auto" }).ok,
+    false,
+  );
 });

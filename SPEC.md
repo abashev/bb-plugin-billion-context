@@ -68,12 +68,12 @@ session's history and bili's plugin status. Details:
 [SPEC-context-meter.md](SPEC-context-meter.md).
 
 After a thread's first answer the plugin adds a model missing from bili's
-config file with the default size set for its provider (Codex, Claude Code)
+config file with the default size set for its provider (Codex, Claude Code and Kimi Code)
 and reloads bili; the settings page edits that file.
 Details: [SPEC-context-size.md](SPEC-context-size.md).
 
 The [provider routing specification](SPEC-provider-routing.md) covers independent
-Codex and Claude Code switches, per-provider meter visibility, a Claude Code
+Codex, Claude Code and Kimi Code switches, per-provider meter visibility, a Claude Code
 endpoint override and the settings layout.
 Both providers default to enabled. See the [implementation plan](docs/PLAN-provider-routing.md).
 
@@ -132,7 +132,7 @@ Use the Node.js test runner for automated tests in `tests/`. Cover every state i
 
 - **Always** validate settings on the server, pass CLI arguments separately, and check ownership before stopping a process.
 - **Ask first** before adding runtime dependencies or expanding host access beyond the local bb machine.
-- **Never** terminate an external process, expose credentials in the panel, or change global machine variables, certificates or provider configuration. Exception: enabled local Codex and Claude Code processes get provider-specific variables while a healthy bili answers ([SPEC-provider-routing.md](SPEC-provider-routing.md)); nothing is written to disk. The plugin also writes bili's config file for compression markers, [model context sizes](SPEC-context-size.md) and explicit editor saves.
+- **Never** terminate an external process, expose credentials in the panel, or change global machine variables, certificates or provider configuration. Exception: enabled local Codex, Claude Code and Kimi Code processes get provider-specific variables while a healthy bili answers ([SPEC-provider-routing.md](SPEC-provider-routing.md)); nothing is written to disk. The plugin also writes bili's config file for compression markers, [model context sizes](SPEC-context-size.md) and explicit editor saves.
 
 ## Deferred
 

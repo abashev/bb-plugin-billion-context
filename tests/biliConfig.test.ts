@@ -8,7 +8,7 @@ import {
   checkConfigText,
   insertExample,
   isEmptyConfig,
-  codexRouteKey,
+  mitmRouteKey,
   visibilityMarkers,
   withMissingContextSize,
 } from "../bili/biliConfig.ts";
@@ -21,14 +21,18 @@ import {
 
 const CODEX_ROUTE = "mitm://chatgpt.com";
 
-test("the Codex route uses only the session host and port", () => {
-  assert.equal(codexRouteKey("https://chatgpt.com"), CODEX_ROUTE);
+test("the MITM route uses only the session host and port", () => {
+  assert.equal(mitmRouteKey("https://chatgpt.com"), CODEX_ROUTE);
   assert.equal(
-    codexRouteKey("https://api.example.com:8443/v1"),
+    mitmRouteKey("https://api.kimi.ai/coding/v1"),
+    "mitm://api.kimi.ai",
+  );
+  assert.equal(
+    mitmRouteKey("https://api.example.com:8443/v1"),
     "mitm://api.example.com:8443",
   );
-  assert.equal(codexRouteKey("not a url"), null);
-  assert.equal(codexRouteKey(""), null);
+  assert.equal(mitmRouteKey("not a url"), null);
+  assert.equal(mitmRouteKey(""), null);
 });
 
 test("adds the size only under the selected route and keeps everything else", () => {

@@ -9,10 +9,10 @@ import { existsSync } from "node:fs";
 import { defineRpcContract, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import {
-  codexEnvEntries,
+  httpsProxyEntries,
   findExecutable,
   locateBiliCerts,
-} from "./bili/codexEnv.ts";
+} from "./bili/httpsProxyEnv.ts";
 import {
   EMPTY_CONFIG_TEXT,
   checkConfigText,
@@ -48,7 +48,7 @@ import type {
 const logLevelSchema = z.enum(LOG_LEVELS);
 
 /** Providers whose new models get a default context size in bili's config. */
-const CONTEXT_PROVIDERS = ["codex", "claude-code"] as const;
+const CONTEXT_PROVIDERS = ["codex", "claude-code", "acp-kimi-code"] as const;
 
 const settingsSchema = z.object({
   host: z.string(),
@@ -58,9 +58,11 @@ const settingsSchema = z.object({
   showMeter: z.boolean(),
   codexEnabled: z.boolean(),
   claudeEnabled: z.boolean(),
+  kimiEnabled: z.boolean(),
   claudeEndpoint: z.string(),
   codexContextSize: z.number().nullable(),
   claudeContextSize: z.number().nullable(),
+  kimiContextSize: z.number().or(z.literal("auto")).nullable(),
 });
 
 const serverStateSchema = z.discriminatedUnion("status", [
@@ -90,6 +92,7 @@ const viewSchema = z.object({
     logsAvailable: z.boolean(),
     logs: z.array(z.object({ id: z.number(), text: z.string() })),
   }),
+  kimi: z.object({ routed: z.boolean(), message: z.string() }),
   claude: z.object({ routed: z.boolean(), message: z.string() }),
   codex: z.object({
     routed: z.boolean(),
@@ -106,6 +109,7 @@ const settingsErrorsSchema = z.object({
   claudeEndpoint: z.string().optional(),
   codexContextSize: z.string().optional(),
   claudeContextSize: z.string().optional(),
+  kimiContextSize: z.string().optional(),
 });
 
 const overviewSchema = z.object({
@@ -174,9 +178,11 @@ export const rpcContract = defineRpcContract({
       showMeter: z.boolean().optional(),
       codexEnabled: z.boolean().optional(),
       claudeEnabled: z.boolean().optional(),
+      kimiEnabled: z.boolean().optional(),
       claudeEndpoint: z.string().optional(),
       codexContextSize: z.string().optional(),
       claudeContextSize: z.string().optional(),
+      kimiContextSize: z.string().optional(),
     }),
     output: z.discriminatedUnion("ok", [
       z.object({ ok: z.literal(true), view: viewSchema }),
@@ -245,7 +251,11 @@ const BILI_CONFIG_PATH_TIMEOUT_MS = 2000;
 const CONTEXT_USAGE_EVENT = "thread/contextWindowUsage/updated";
 
 type Provider = (typeof CONTEXT_PROVIDERS)[number];
-const PROVIDER_NAMES = { codex: "Codex", "claude-code": "Claude Code" };
+const PROVIDER_NAMES = {
+  codex: "Codex",
+  "claude-code": "Claude Code",
+  "acp-kimi-code": "Kimi Code",
+};
 const PROVIDER_PROBE_TIMEOUT_MS = 1000;
 
 export type PluginOptions = Pick<ControllerOptions, "command" | "commandArgs"> &
@@ -255,7 +265,7 @@ export type PluginOptions = Pick<ControllerOptions, "command" | "commandArgs"> &
       "command" | "commandArgs" | "onChange" | "beforeStart"
     >
   > & {
-    /** bili whose certificates Codex gets; defaults to `command` on PATH. */
+    /** bili whose certificates Codex and Kimi get; defaults to `command` on PATH. */
     biliExecutable?: string;
     /** How often automatic start checks the address; 10 s by default. */
     watchIntervalMs?: number;
@@ -284,6 +294,18 @@ export function createPlugin(options: PluginOptions) {
 
     const controller: BiliController = new BiliController({
       ...options,
+      // Plain `bili start` does not discover Kimi’s managed OAuth endpoints.
+      // Set these only on our child, retaining any extra domains from the user.
+      env: {
+        ...env,
+        BILI_MITM_DOMAINS: [
+          env.BILI_MITM_DOMAINS,
+          "api.kimi.com",
+          "api.kimi.ai",
+        ]
+          .filter(Boolean)
+          .join(","),
+      },
       command: resolvedCommand ?? options.command,
       restartsAutomatically: (): boolean => watch.active,
       onChange: publish.run,
@@ -329,7 +351,7 @@ export function createPlugin(options: PluginOptions) {
       if (!healthy)
         return { routed: false as const, reason: "bili is not running" };
       const origin = proxyOrigin(snapshot.host, snapshot.port);
-      if (upstream) {
+      if (provider === "claude-code") {
         const reason = `billion-context proxy at ${origin}`;
         return {
           routed: true as const,
@@ -361,7 +383,7 @@ export function createPlugin(options: PluginOptions) {
       return {
         routed: true as const,
         origin,
-        entries: codexEnvEntries(origin, certs),
+        entries: httpsProxyEntries(provider, origin, certs),
       };
     }
 
@@ -407,6 +429,7 @@ export function createPlugin(options: PluginOptions) {
         server,
         codex: { ...status("codex"), certPath: certs?.combinedCa ?? null },
         claude: status("claude-code"),
+        kimi: status("acp-kimi-code"),
       };
     };
 
@@ -414,7 +437,7 @@ export function createPlugin(options: PluginOptions) {
     // in effect before it is written, so a Start in between uses it.
     let saving: Promise<void> = Promise.resolve();
     /** The bili session of a bb thread, from its latest context usage event. */
-    async function biliSession(threadId: string): Promise<string | null> {
+    async function biliSession(threadId: string) {
       try {
         const [row] = await bb.sdk.threads.events.list({
           threadId,
@@ -424,7 +447,16 @@ export function createPlugin(options: PluginOptions) {
         });
         if (row?.type !== CONTEXT_USAGE_EVENT || !row.data.providerThreadId)
           return null;
-        return row.data.providerThreadId;
+        const window = row.data.contextWindowUsage?.modelContextWindow;
+        return {
+          id: row.data.providerThreadId,
+          modelWindow:
+            typeof window === "number" &&
+            Number.isSafeInteger(window) &&
+            window > 0
+              ? window
+              : null,
+        };
       } catch {
         return null;
       }
@@ -439,7 +471,9 @@ export function createPlugin(options: PluginOptions) {
       const thread = await bb.sdk.threads.get({ threadId }).catch(() => null);
       if (!thread || !meterEnabled(settings, thread.providerId)) return null;
       const session = await biliSession(threadId);
-      return session ? { session, providerId: thread.providerId } : null;
+      return session
+        ? { session: session.id, providerId: thread.providerId }
+        : null;
     }
 
     /**
@@ -470,8 +504,10 @@ export function createPlugin(options: PluginOptions) {
         const thousands =
           providerId === "codex"
             ? settings.codexContextSize
-            : settings.claudeContextSize;
-        return thousands === null ? null : thousands * 1000;
+            : providerId === "acp-kimi-code"
+              ? settings.kimiContextSize
+              : settings.claudeContextSize;
+        return typeof thousands === "number" ? thousands * 1000 : thousands;
       },
       session: biliSession,
       changed: configChanged,

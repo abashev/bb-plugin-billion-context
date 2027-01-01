@@ -5,21 +5,23 @@
 // cost nothing.
 import {
   EMPTY_CONFIG_TEXT,
-  codexRouteKey,
+  mitmRouteKey,
   withMissingContextSize,
 } from "./biliConfig.ts";
 import { readConfigText, writeConfigText } from "./biliConfigFile.ts";
 
 export type ContextSizerOptions = {
   /**
-   * Context size in tokens for a new model of the provider; null when the
+   * Context size in tokens, "auto" for the reported model window, null when the
    * provider is not supported or its default is empty.
    */
-  defaultSize: (providerId: string) => number | null;
+  defaultSize: (providerId: string) => number | "auto" | null;
   /** Includes any path prefix that bili omits from upstreamOrigin. */
   claudeEndpoint: () => string | null;
   /** The thread's bili session; null before its first context usage event. */
-  session: (threadId: string) => Promise<string | null>;
+  session: (
+    threadId: string,
+  ) => Promise<{ id: string; modelWindow: number | null } | null>;
   /** bili's `GET /__bili/sessions`; null when bili does not answer. */
   sessions: () => Promise<unknown>;
   /** bili's `POST /__bili/config/reload`. */
@@ -51,28 +53,39 @@ export class ContextSizer {
     const session = await options.session(threadId).catch(() => null);
     // No answer from a model yet: the next turn tries again.
     if (session === null || this.#checked.has(threadId)) return;
+    if (
+      options.defaultSize(providerId) === "auto" &&
+      session.modelWindow === null
+    )
+      return;
     this.#checked.add(threadId);
 
-    const found = findSession(await options.sessions(), session);
+    const found = findSession(await options.sessions(), session.id);
     if (found === null) return;
     const route =
       providerId === "claude-code"
         ? options.claudeEndpoint()
-        : codexRouteKey(found.upstreamOrigin);
+        : mitmRouteKey(found.upstreamOrigin);
     if (route === null) return;
     const edit = this.#writing.then(() =>
-      this.#add(route, found.model, providerId),
+      this.#add(route, found.model, providerId, session.modelWindow),
     );
     this.#writing = edit;
     await edit;
   }
 
-  async #add(route: string, model: string, providerId: string): Promise<void> {
+  async #add(
+    route: string,
+    model: string,
+    providerId: string,
+    modelWindow: number | null,
+  ): Promise<void> {
     const { log } = this.#options;
     if (this.#options.defaultSize(providerId) === null) return;
     const configPath = await this.#options.configPath();
     // The provider may have been disabled while waiting for the file path.
-    const size = this.#options.defaultSize(providerId);
+    const configured = this.#options.defaultSize(providerId);
+    const size = configured === "auto" ? modelWindow : configured;
     if (size === null) return;
     try {
       const text = readConfigText(configPath) ?? EMPTY_CONFIG_TEXT;
